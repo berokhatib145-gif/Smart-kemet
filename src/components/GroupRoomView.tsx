@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { MediaAsset } from './MediaAsset';
-import { saveMediaBlob } from '../services/mediaStore';
+import { uploadCloudMedia } from '../services/cloudMedia';
 import type { ChatGroup, ChatMessage, Language, MediaKind, UserAccount } from '../services/types';
 import { TRANSLATIONS, formatRelativeTime } from '../i18n/translations';
 
@@ -28,6 +28,7 @@ interface GroupRoomViewProps {
     text: string;
     mediaKind?: MediaKind;
     mediaId?: string | null;
+    mediaUrl?: string | null;
   }) => Promise<void>;
   onLeaveGroup: () => Promise<void>;
   onCopyInviteLink: (link: string) => void;
@@ -61,6 +62,7 @@ export const GroupRoomView: React.FC<GroupRoomViewProps> = ({
     previewUrl: string;
   } | null>(null);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -71,6 +73,7 @@ export const GroupRoomView: React.FC<GroupRoomViewProps> = ({
   const clearDraft = () => {
     if (draftMedia) URL.revokeObjectURL(draftMedia.previewUrl);
     setDraftMedia(null);
+    setSendError(null);
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -92,18 +95,26 @@ export const GroupRoomView: React.FC<GroupRoomViewProps> = ({
     e.preventDefault();
     if (!text.trim() && !draftMedia) return;
     setSending(true);
+    setSendError(null);
     try {
       let mediaId: string | null = null;
+      let mediaUrl: string | null = null;
       if (draftMedia) {
-        mediaId = await saveMediaBlob(draftMedia.file, 'chat');
+        const uploaded = await uploadCloudMedia(draftMedia.file, draftMedia.kind, 'chat');
+        mediaId = uploaded.mediaId;
+        mediaUrl = uploaded.mediaUrl;
       }
       await onSendMessage({
         text,
         mediaKind: draftMedia?.kind,
         mediaId,
+        mediaUrl,
       });
       setText('');
       clearDraft();
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'ERR_GENERIC';
+      setSendError(t.errors[code] || t.errors.ERR_GENERIC);
     } finally {
       setSending(false);
     }
@@ -250,6 +261,11 @@ export const GroupRoomView: React.FC<GroupRoomViewProps> = ({
       {/* Bottom Pill Composer Bar matching PDF Page 15 */}
       <footer className="sticky bottom-0 z-20 px-4 pb-6 pt-2">
         <div className="max-w-3xl mx-auto">
+          {sendError && (
+            <p role="alert" className="mb-2 text-xs text-[#FFBABA] text-center">
+              {sendError}
+            </p>
+          )}
           {draftMedia && (
             <div className="relative mb-2 w-40 rounded-2xl overflow-hidden bg-black/40 border border-[#F5F2EF]/15">
               {draftMedia.kind === 'video' ? (

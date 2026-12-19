@@ -11,22 +11,37 @@ interface AuthScreenProps {
   language: Language;
   backendStatus: BackendStatus;
   onSwitchMode: (mode: 'signin' | 'signup') => void;
+  onGoogleSignIn: () => Promise<void>;
   onSignIn: (email: string, password: string) => Promise<void>;
   onSignUp: (name: string, email: string, password: string, avatar: AvatarConfig) => Promise<void>;
 }
 
-/**
- * Auth screens faithfully matching PDF Pages 3 (Sign in), 4 (Sign up), and 5 (Avatar popover):
- * - Exact SMKE mark centered above rounded #0C004D card
- * - Recessed #0A0040 pill inputs
- * - "Don't have an account? Sign up" (gold link) centered below card
- * - Standalone rounded #0E0059 "Submit" pill button anchored bottom-right below card
- */
+const GoogleIcon: React.FC = () => (
+  <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+    />
+  </svg>
+);
+
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   mode,
   language,
-  backendStatus,
   onSwitchMode,
+  onGoogleSignIn,
   onSignIn,
   onSignUp,
 }) => {
@@ -39,6 +54,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogle = async () => {
+    setErrorKey(null);
+    setGoogleLoading(true);
+    try {
+      await onGoogleSignIn();
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'ERR_GENERIC';
+      setErrorKey(t.errors[code] ? code : 'ERR_GENERIC');
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,26 +89,41 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-dvh kemet-canvas flex flex-col items-center justify-center px-5 py-8 relative">
-
       <form
         onSubmit={handleSubmit}
         noValidate
         className="w-full max-w-[390px] flex flex-col items-center animate-smke-fade-up"
       >
-        {/* Top centered exact SMKE logo mark (PDF Pages 3 & 4) */}
-        <div className="mb-8">
+        <div className="mb-7">
           <SmkeMark size={92} />
         </div>
 
-        {/* Solid deep royal indigo rounded card */}
-        <div className="w-full rounded-[38px] kemet-card px-6 py-8 sm:px-7 sm:py-9">
-          <h1 className="font-display font-bold text-[34px] leading-tight text-center text-white mb-7">
+        <div className="w-full rounded-[38px] kemet-card px-6 py-8 sm:px-7 sm:py-8">
+          <h1 className="font-display font-bold text-[32px] leading-tight text-center text-white mb-6">
             {mode === 'signin' ? t.signIn : t.signUp}
           </h1>
 
+          {/* Primary Firebase Google Sign-In */}
+          <button
+            type="button"
+            onClick={handleGoogle}
+            disabled={googleLoading || submitting}
+            className="w-full h-[52px] rounded-full bg-[#F5F2EF] hover:bg-white text-[#0D0052] font-display font-bold text-sm inline-flex items-center justify-center gap-3 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer mb-5"
+          >
+            <GoogleIcon />
+            <span>{googleLoading ? '...' : t.continueWithGoogle}</span>
+          </button>
+
+          <div className="flex items-center gap-3 mb-5">
+            <span className="h-px flex-1 bg-[#F5F2EF]/15" />
+            <span className="text-[11px] uppercase tracking-wider text-[#F5F2EF]/50">
+              {t.orDivider}
+            </span>
+            <span className="h-px flex-1 bg-[#F5F2EF]/15" />
+          </div>
+
           {mode === 'signup' && (
             <div className="flex items-end gap-3.5 mb-5">
-              {/* Large circular off-white avatar preview (PDF Page 4) */}
               <div className="relative shrink-0">
                 <Avatar
                   name={name || 'S'}
@@ -113,13 +157,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t.namePlaceholder}
-                  className="kemet-input w-full h-[54px] rounded-[22px] px-4 text-sm"
+                  className="kemet-input w-full h-[52px] rounded-[22px] px-4 text-sm"
                 />
               </div>
             </div>
           )}
 
-          <div className="mb-5">
+          <div className="mb-4">
             <label
               htmlFor="auth-email"
               className="block font-display font-bold text-base text-white mb-2 px-1"
@@ -134,7 +178,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={t.emailPlaceholder}
-              className="kemet-input w-full h-[54px] rounded-[22px] px-4 text-sm text-start"
+              className="kemet-input w-full h-[52px] rounded-[22px] px-4 text-sm text-start"
             />
           </div>
 
@@ -153,7 +197,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={t.passwordPlaceholder}
-                className="kemet-input w-full h-[54px] rounded-[22px] ps-4 pe-12 text-sm"
+                className="kemet-input w-full h-[52px] rounded-[22px] ps-4 pe-12 text-sm"
               />
               <button
                 type="button"
@@ -173,7 +217,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
         </div>
 
-        {/* Switch prompt centered below card (PDF Page 3 exact position & gold link) */}
         <p className="mt-4 text-sm text-[#F5F2EF]/90 text-center">
           {mode === 'signin' ? t.noAccountPrompt : t.haveAccountPrompt}{' '}
           <button
@@ -188,14 +231,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </button>
         </p>
 
-        {/* Standalone Submit pill button anchored bottom-end outside card (PDF Pages 3 & 4) */}
         <div className="w-full mt-5 flex items-center justify-between gap-4">
-          <span className="text-[11px] text-[#F5F2EF]/48">
-            {language === 'en' ? backendStatus.labelEn : backendStatus.labelAr}
-          </span>
+          <span className="text-[11px] text-[#F5F2EF]/55">Cloud sync active</span>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || googleLoading}
             className="min-h-[48px] px-8 rounded-full bg-[#0E0059] hover:bg-[#19008C] text-white font-display font-bold text-base shadow-[0_10px_24px_-8px_rgba(2,0,18,0.75)] transition-all active:scale-[0.97] disabled:opacity-60 cursor-pointer whitespace-nowrap"
           >
             {submitting ? '...' : t.submit}

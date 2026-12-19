@@ -51,6 +51,7 @@ export const ChatHubView: React.FC<ChatHubViewProps> = ({
   // Video Call modal (PDF Page 10)
   const [callModalOpen, setCallModalOpen] = useState(false);
   const [callLinkInput, setCallLinkInput] = useState('');
+  const [callError, setCallError] = useState<string | null>(null);
 
   // Create Group modal (PDF Pages 12 & 13)
   const [createOpen, setCreateOpen] = useState(false);
@@ -67,7 +68,7 @@ export const ChatHubView: React.FC<ChatHubViewProps> = ({
 
   const openCreateModal = () => {
     setNewGroupName('');
-    setNewInviteCode(generateInviteCode(8));
+    setNewInviteCode(generateInviteCode(10));
     setNewGroupAvatar({ color: '#F5F2EF', imageUrl: null });
     setCopiedInvite(false);
     setCreateError(null);
@@ -125,10 +126,16 @@ export const ChatHubView: React.FC<ChatHubViewProps> = ({
 
   const handleJoinCallSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCallError(null);
     if (!callLinkInput.trim()) return;
-    setCallModalOpen(false);
-    await onJoinCallByLink(callLinkInput);
-    setCallLinkInput('');
+    try {
+      await onJoinCallByLink(callLinkInput);
+      setCallModalOpen(false);
+      setCallLinkInput('');
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'ERR_CALL_NOT_FOUND';
+      setCallError(t.errors[code] || t.errors.ERR_CALL_NOT_FOUND);
+    }
   };
 
   return (
@@ -260,10 +267,19 @@ export const ChatHubView: React.FC<ChatHubViewProps> = ({
             <input
               type="text"
               value={callLinkInput}
-              onChange={(e) => setCallLinkInput(e.target.value)}
+              onChange={(e) => {
+                setCallLinkInput(e.target.value);
+                if (callError) setCallError(null);
+              }}
               placeholder={t.enterCallLink}
               className="kemet-input w-full h-12 rounded-[20px] px-4 text-sm"
             />
+
+            {callError && (
+              <p role="alert" className="text-xs text-[#FFBABA] text-center leading-relaxed">
+                {callError}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <button

@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Camera, Clapperboard, Link2, Send, X } from 'lucide-react';
 import { Avatar } from './Avatar';
-import { isValidMediaUrl, saveMediaBlob } from '../services/mediaStore';
+import { uploadCloudMedia } from '../services/cloudMedia';
+import { isValidMediaUrl } from '../services/mediaStore';
 import type { Language, MediaKind, UserAccount } from '../services/types';
 import { TRANSLATIONS } from '../i18n/translations';
 
@@ -91,15 +92,18 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     try {
       if (draftFile) {
         mediaKind = draftFile.kind;
-        mediaId = await saveMediaBlob(draftFile.file, draftFile.kind);
+        const uploaded = await uploadCloudMedia(draftFile.file, draftFile.kind, 'post');
+        mediaId = uploaded.mediaId;
+        mediaUrl = uploaded.mediaUrl;
       }
       await onPublish({ text, mediaKind, mediaId, mediaUrl });
       setText('');
       clearDraftMedia();
       setUrlInput('');
       setShowUrlInput(false);
-    } catch {
-      setErrorKey('ERR_GENERIC');
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'ERR_GENERIC';
+      setErrorKey(t.errors[code] ? code : 'ERR_GENERIC');
     } finally {
       setPublishing(false);
     }

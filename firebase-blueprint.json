@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Publicly visible Smart kemet member profile without PII (no email).",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "avatarUrl": { "type": "string", "maxLength": 500000 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "avatarColor", "avatarUrl", "bio", "createdAt", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Owner-only user record containing email and personal lists.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 254 },
+        "followingIds": { "type": "array", "description": "Bounded list of followed user IDs (max 500)." },
+        "savedPostIds": { "type": "array", "description": "Bounded list of saved post IDs (max 500)." },
+        "joinedGroupIds": { "type": "array", "description": "Bounded list of joined group IDs (max 100)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "followingIds", "savedPostIds", "joinedGroupIds", "createdAt", "updatedAt"]
+    },
+    "MediaObject": {
+      "title": "MediaObject",
+      "description": "Immutable compressed image data stored separately from frequently updated docs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["image"] },
+        "dataUrl": { "type": "string", "minLength": 10, "maxLength": 480000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kind", "dataUrl", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Public Smart kemet post visible to all signed-in members worldwide.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500000 },
+        "text": { "type": "string", "maxLength": 3000 },
+        "mediaKind": { "type": "string", "enum": ["", "image", "video"] },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "authorAvatarColor",
+        "authorAvatarUrl",
+        "text",
+        "mediaKind",
+        "mediaId",
+        "mediaUrl",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Per-user like document for a post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment document under a public post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "authorAvatarColor", "authorAvatarUrl", "text", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Public 24-hour story visible worldwide until expiresAtMs.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500000 },
+        "text": { "type": "string", "maxLength": 300 },
+        "backgroundColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "mediaKind": { "type": "string", "enum": ["", "image", "video"] },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAtMs": { "type": "number" }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "authorAvatarColor",
+        "authorAvatarUrl",
+        "text",
+        "backgroundColor",
+        "mediaKind",
+        "mediaId",
+        "mediaUrl",
+        "createdAt",
+        "expiresAtMs"
+      ]
+    },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "Viewer receipt under a story.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "ChatGroup": {
+      "title": "ChatGroup",
+      "description": "Shared chat group identified by unique inviteCode.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteLink": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "avatarUrl": { "type": "string", "maxLength": 500000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "inviteCode", "inviteLink", "avatarColor", "avatarUrl", "createdBy", "createdAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Direct lookup mapping inviteCode to groupId (get-only, no list).",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupName", "avatarColor", "createdBy", "createdAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Membership document controlling access to group messages.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "avatarUrl": { "type": "string", "maxLength": 500000 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "avatarColor", "avatarUrl", "inviteCode", "joinedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Message sent by a current member inside a chat group.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "senderAvatarUrl": { "type": "string", "maxLength": 500000 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaKind": { "type": "string", "enum": ["", "image", "video"] },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderId",
+        "senderName",
+        "senderAvatarColor",
+        "senderAvatarUrl",
+        "text",
+        "mediaKind",
+        "mediaId",
+        "mediaUrl",
+        "createdAt"
+      ]
+    },
+    "VideoCallRoom": {
+      "title": "VideoCallRoom",
+      "description": "Unique video meeting room accessed via direct invite code/link.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "link": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "groupName": { "type": "string", "maxLength": 80 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "link", "groupId", "groupName", "createdBy", "active", "createdAt"]
+    },
+    "CallParticipant": {
+      "title": "CallParticipant",
+      "description": "Live participant presence and media flags inside a video call room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "avatarUrl": { "type": "string", "maxLength": 500000 },
+        "micOn": { "type": "boolean" },
+        "camOn": { "type": "boolean" },
+        "screenSharing": { "type": "boolean" },
+        "handRaised": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarColor",
+        "avatarUrl",
+        "micOn",
+        "camOn",
+        "screenSharing",
+        "handRaised",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "Peer-to-peer WebRTC signaling message (offer/answer/ICE) delivered to targetUid.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["offer", "answer", "candidate"] },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 32000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "type", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicUsers/{uid}": { "schema": { "$ref": "#/entities/PublicUser" }, "description": "Public member profiles (no PII)." },
+    "/privateUsers/{uid}": { "schema": { "$ref": "#/entities/PrivateUser" }, "description": "Owner-only emails and personal lists." },
+    "/media/{mediaId}": { "schema": { "$ref": "#/entities/MediaObject" }, "description": "Immutable compressed uploaded images." },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/Post" }, "description": "Public worldwide posts." },
+    "/posts/{postId}/likes/{uid}": { "schema": { "$ref": "#/entities/PostLike" }, "description": "Per-user post likes." },
+    "/posts/{postId}/comments/{commentId}": { "schema": { "$ref": "#/entities/PostComment" }, "description": "Post comments." },
+    "/stories/{storyId}": { "schema": { "$ref": "#/entities/Story" }, "description": "Public 24-hour expiring stories." },
+    "/stories/{storyId}/views/{uid}": { "schema": { "$ref": "#/entities/StoryView" }, "description": "Story view receipts." },
+    "/groups/{groupId}": { "schema": { "$ref": "#/entities/ChatGroup" }, "description": "Chat groups." },
+    "/groups/{groupId}/members/{uid}": { "schema": { "$ref": "#/entities/GroupMember" }, "description": "Group membership Master Gate." },
+    "/groups/{groupId}/messages/{messageId}": { "schema": { "$ref": "#/entities/GroupMessage" }, "description": "Group messages." },
+    "/groupInvites/{inviteCode}": { "schema": { "$ref": "#/entities/GroupInvite" }, "description": "Unique invite code lookup for joining groups." },
+    "/calls/{callCode}": { "schema": { "$ref": "#/entities/VideoCallRoom" }, "description": "Unique live video meeting rooms." },
+    "/calls/{callCode}/participants/{uid}": { "schema": { "$ref": "#/entities/CallParticipant" }, "description": "Active call participants." },
+    "/calls/{callCode}/participants/{targetUid}/signals/{signalId}": { "schema": { "$ref": "#/entities/CallSignal" }, "description": "WebRTC signaling inbox per participant." }
+  }
+}

@@ -3,7 +3,7 @@ import { Film, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { MediaAsset } from './MediaAsset';
 import { AVATAR_COLOR_SWATCHES, getContrastTextColor } from '../services/config';
-import { saveMediaBlob } from '../services/mediaStore';
+import { uploadCloudMedia } from '../services/cloudMedia';
 import type { Language, MediaKind, Story, UserAccount } from '../services/types';
 import { TRANSLATIONS, formatRelativeTime } from '../i18n/translations';
 
@@ -107,19 +107,24 @@ export const StoriesRow: React.FC<StoriesRowProps> = ({
     setErrorKey(null);
     try {
       let mediaId: string | null = null;
+      let mediaUrl: string | null = null;
       if (draftMedia) {
-        mediaId = await saveMediaBlob(draftMedia.file, 'story');
+        const uploaded = await uploadCloudMedia(draftMedia.file, draftMedia.kind, 'story');
+        mediaId = uploaded.mediaId;
+        mediaUrl = uploaded.mediaUrl;
       }
       await onCreateStory({
         text: storyText,
         backgroundColor: bgColor,
         mediaKind: draftMedia?.kind,
         mediaId,
+        mediaUrl,
       });
       resetComposer();
       setComposerOpen(false);
-    } catch {
-      setErrorKey('ERR_GENERIC');
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'ERR_GENERIC';
+      setErrorKey(t.errors[code] ? code : 'ERR_GENERIC');
     } finally {
       setPublishing(false);
     }

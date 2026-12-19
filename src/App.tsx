@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { Feather, Plus } from 'lucide-react';
 import { SplashScreen } from './components/SplashScreen';
 import { AuthScreen } from './components/AuthScreen';
@@ -6,43 +7,131 @@ import { TopBar } from './components/TopBar';
 import { Drawer } from './components/Drawer';
 import { StoriesRow } from './components/StoriesRow';
 import { PostComposer } from './components/PostComposer';
-import { PostCard } from './components/PostCard';
+import { CloudPostItem } from './components/CloudPostItem';
 import { ProfileView } from './components/ProfileView';
 import { ChatHubView } from './components/ChatHubView';
 import { GroupRoomView } from './components/GroupRoomView';
 import { VideoCallView } from './components/VideoCallView';
 import { AboutView, ActivitiesView, SavedPostsView } from './components/InfoViews';
-import { backend } from './services/backendAdapter';
-import type { SmartKemetSnapshot } from './services/backendAdapter';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { extractInviteTarget, type ParsedInviteTarget } from './services/config';
+import { auth } from './services/firebase';
+import {
+  addCommentCloud,
+  createCallRoomCloud,
+  createGroupCloud,
+  createPostCloud,
+  createStoryCloud,
+  deletePostCloud,
+  deleteStoryCloud,
+  ensureUserDocuments,
+  joinGroupByLinkCloud,
+  leaveGroupCloud,
+  loadGroupsByIds,
+  markStoryViewedCloud,
+  refreshPublicUserProfile,
+  resolveCallRoomCloud,
+  sendGroupMessageCloud,
+  signInWithEmailCloud,
+  signInWithGoogleCloud,
+  signOutCloud,
+  signUpWithEmailCloud,
+  subscribeActiveStories,
+  subscribeGroupMembers,
+  subscribeGroupMessages,
+  subscribePublicPosts,
+  subscribeUserPrivateState,
+  toggleFollowCloud,
+  toggleLikePostCloud,
+  toggleSavePostCloud,
+  updatePostTextCloud,
+  updateUserProfileCloud,
+} from './services/firebaseService';
 import type {
   AvatarConfig,
+  BackendStatus,
+  ChatGroup,
+  ChatMessage,
   Language,
   MediaKind,
   Post,
   ScreenRoute,
+  Story,
   UserAccount,
   VideoCallRoom,
 } from './services/types';
 import { TRANSLATIONS } from './i18n/translations';
 
-export default function App() {
+const PENDING_INVITE_KEY = 'smart_kemet_pending_invite_v1';
+
+const FIREBASE_STATUS: BackendStatus = {
+  mode: 'firebase',
+  isCloudConfigured: true,
+  labelEn: 'Firebase cloud synced',
+  labelAr: 'متصل بسحابة Firebase',
+  missingEnvVars: [],
+};
+
+function readInitialInvite(): ParsedInviteTarget | null {
+  try {
+    const parsed = extractInviteTarget(window.location.href);
+    if (parsed) {
+      sessionStorage.setItem(PENDING_INVITE_KEY, JSON.stringify(parsed));
+      return parsed;
+    }
+    const stored = sessionStorage.getItem(PENDING_INVITE_KEY);
+    if (stored) return JSON.parse(stored) as ParsedInviteTarget;
+  } catch {
+    // Ignore storage/URL parse failures
+  }
+  return null;
+}
+
+function clearPendingInvite() {
+  try {
+    sessionStorage.removeItem(PENDING_INVITE_KEY);
+    if (window.location.search || window.location.hash) {
+      window.history.replaceState({}, '', '/');
+    }
+  } catch {
+    // Ignore history API restrictions
+  }
+}
+
+function SmartKemetApp() {
   const language: Language = 'en';
-  const [snapshot, setSnapshot] = useState<SmartKemetSnapshot>(() => backend.loadSnapshot());
-  const [currentUserId, setCurrentUserId] = useState<string | null>(() =>
-    backend.getCurrentSessionUserId(),
-  );
-  const [route, setRoute] = useState<ScreenRoute>('splash');
+  const t = TRANSLATIONS.en;
+
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [joinedGroupIds, setJoinedGroupIds] = useState<string[]>([]);
+
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [postAuthors, setPostAuthors] = useState<Record<string, UserAccount>>({});
+  const [stories, setStories] = useState<Story[]>([]);
+  const [storyAuthors, setStoryAuthors] = useState<Record<string, UserAccount>>({});
+
+  const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [activeGroupMembers, setActiveGroupMembers] = useState<UserAccount[]>([]);
+  const [activeGroupMessages, setActiveGroupMessages] = useState<ChatMessage[]>([]);
+  const [activeGroupMessageAuthors, setActiveGroupMessageAuthors] = useState<
+    Record<string, UserAccount>
+  >({});
+
   const [activeCallRoom, setActiveCallRoom] = useState<VideoCallRoom | null>(null);
   const [previousRouteBeforeCall, setPreviousRouteBeforeCall] = useState<ScreenRoute>('chat');
+
+  const [route, setRoute] = useState<ScreenRoute>('splash');
+  const [splashDone, setSplashDone] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [layoutGuideEnabled, setLayoutGuideEnabled] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const backendStatus = useMemo(() => backend.getStatus(), []);
-  const t = TRANSLATIONS.en;
+  const pendingInviteRef = useRef<ParsedInviteTarget | null>(readInitialInvite());
+  const handledInviteRef = useRef(false);
 
-  // English-only LTR layout
+  // Lock document to English LTR
   useEffect(() => {
     document.documentElement.lang = 'en';
     document.documentElement.dir = 'ltr';
@@ -52,72 +141,222 @@ export default function App() {
     setToast(message);
     window.setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev));
-    }, 2400);
+    }, 2600);
   }, []);
 
-  const refreshSnapshot = useCallback(() => {
-    setSnapshot(backend.loadSnapshot());
-  }, []);
-
-  // Automatically remove expired stories (> 24h) while app stays open or resumes
+  // Firebase Auth readiness gate
   useEffect(() => {
-    const checkExpiredStories = async () => {
-      const removed = await backend.pruneExpiredStories();
-      if (removed > 0) {
-        refreshSnapshot();
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setCurrentUser(null);
+        setJoinedGroupIds([]);
+        setPosts([]);
+        setStories([]);
+        setGroups([]);
+        setAuthReady(true);
+        return;
       }
-    };
-    const interval = window.setInterval(() => {
-      void checkExpiredStories();
-    }, 60 * 1000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void checkExpiredStories();
+
+      if (!fbUser.emailVerified) {
+        setCurrentUser(null);
+        setAuthReady(true);
+        return;
       }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+
+      try {
+        const account = await ensureUserDocuments(fbUser);
+        setCurrentUser(account);
+      } catch {
+        setCurrentUser(null);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Transition cleanly after splash finishes & auth resolves
+  useEffect(() => {
+    if (!splashDone || !authReady) return;
+    if (route === 'splash') {
+      setRoute(currentUser ? 'feed' : 'signin');
+    } else if (!currentUser && route !== 'signin' && route !== 'signup') {
+      setRoute('signin');
+    } else if (currentUser && (route === 'signin' || route === 'signup')) {
+      setRoute('feed');
+    }
+  }, [splashDone, authReady, currentUser, route]);
+
+  // Live worldwide subscriptions (posts, 24h stories, private user state)
+  const currentUid = currentUser?.id;
+  useEffect(() => {
+    if (!authReady || !currentUid) return;
+
+    const unsubPosts = subscribePublicPosts((records) => {
+      setPosts(records.map((r) => r.post));
+      const map: Record<string, UserAccount> = {};
+      for (const r of records) {
+        map[r.author.id] = r.author;
+      }
+      setPostAuthors(map);
+    });
+
+    const unsubStories = subscribeActiveStories((records) => {
+      setStories(records.map((r) => r.story));
+      const map: Record<string, UserAccount> = {};
+      for (const r of records) {
+        map[r.author.id] = r.author;
+      }
+      setStoryAuthors(map);
+    });
+
+    const unsubPriv = subscribeUserPrivateState(currentUid, (priv) => {
+      setJoinedGroupIds(priv.joinedGroupIds);
+      setCurrentUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              followingIds: priv.followingIds,
+              savedPostIds: priv.savedPostIds,
+            }
+          : prev,
+      );
+    });
+
     return () => {
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubPosts();
+      unsubStories();
+      unsubPriv();
     };
-  }, [refreshSnapshot]);
+  }, [authReady, currentUid]);
+
+  // Refresh joined group docs whenever joinedGroupIds changes
+  const joinedGroupsKey = joinedGroupIds.join(',');
+  useEffect(() => {
+    if (!currentUid) {
+      setGroups([]);
+      return;
+    }
+    if (joinedGroupIds.length === 0) {
+      setGroups([]);
+      return;
+    }
+    let cancelled = false;
+    loadGroupsByIds(joinedGroupIds).then((loaded) => {
+      if (!cancelled) setGroups(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUid, joinedGroupsKey]);
+
+  // Live group messages & members when inside a specific group room
+  useEffect(() => {
+    if (route !== 'group' || !activeGroupId || !currentUid) {
+      setActiveGroupMembers([]);
+      setActiveGroupMessages([]);
+      setActiveGroupMessageAuthors({});
+      return;
+    }
+    const unsubMembers = subscribeGroupMembers(activeGroupId, (members) => {
+      setActiveGroupMembers(members);
+    });
+    const unsubMessages = subscribeGroupMessages(activeGroupId, (msgs, authors) => {
+      setActiveGroupMessages(msgs);
+      setActiveGroupMessageAuthors(authors);
+    });
+    return () => {
+      unsubMembers();
+      unsubMessages();
+    };
+  }, [route, activeGroupId, currentUid]);
+
+  // Auto-open deep-linked group or video call room immediately after sign-in!
+  useEffect(() => {
+    if (!currentUser || !splashDone || handledInviteRef.current) return;
+    const invite = pendingInviteRef.current;
+    if (!invite) return;
+    handledInviteRef.current = true;
+    pendingInviteRef.current = null;
+    clearPendingInvite();
+
+    (async () => {
+      if (invite.type === 'group') {
+        try {
+          const group = await joinGroupByLinkCloud(invite.code, currentUser);
+          setGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [group, ...prev]));
+          setActiveGroupId(group.id);
+          setRoute('group');
+          showToast(`Joined ${group.name}`);
+        } catch (err) {
+          const code = err instanceof Error ? err.message : 'ERR_GROUP_NOT_FOUND';
+          showToast(t.errors[code] || t.errors.ERR_GROUP_NOT_FOUND);
+          setRoute('chat');
+        }
+      } else if (invite.type === 'call') {
+        const room = await resolveCallRoomCloud(invite.code);
+        if (room) {
+          setPreviousRouteBeforeCall('chat');
+          setActiveCallRoom(room);
+          setRoute('call');
+        } else {
+          showToast(t.errors.ERR_CALL_NOT_FOUND);
+          setRoute('chat');
+        }
+      }
+    })();
+  }, [currentUser, splashDone, showToast, t.errors]);
+
+  // Periodically filter out expired stories (> 24h) locally without polling Firestore
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      setStories((prev) =>
+        prev.filter((s) => !s.expiresAt || new Date(s.expiresAt).getTime() > now),
+      );
+    }, 30 * 1000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const usersById = useMemo(() => {
-    const map: Record<string, UserAccount> = {};
-    for (const u of snapshot.users) {
-      map[u.id] = u;
+    const map: Record<string, UserAccount> = {
+      ...storyAuthors,
+      ...postAuthors,
+      ...activeGroupMessageAuthors,
+    };
+    for (const m of activeGroupMembers) {
+      map[m.id] = m;
+    }
+    if (currentUser) {
+      map[currentUser.id] = currentUser;
     }
     return map;
-  }, [snapshot.users]);
+  }, [storyAuthors, postAuthors, activeGroupMessageAuthors, activeGroupMembers, currentUser]);
 
-  const currentUser = currentUserId ? usersById[currentUserId] || null : null;
-
-  const userGroups = useMemo(() => {
-    if (!currentUser) return [];
-    return snapshot.groups.filter((g) => g.memberIds.includes(currentUser.id));
-  }, [snapshot.groups, currentUser]);
-
-  const activeGroup = activeGroupId
-    ? snapshot.groups.find((g) => g.id === activeGroupId) || null
-    : null;
-
-  // Handle splash completion
-  const handleSplashComplete = useCallback(() => {
-    const sessionId = backend.getCurrentSessionUserId();
-    if (sessionId) {
-      setCurrentUserId(sessionId);
-      setRoute('feed');
-    } else {
-      setRoute('signin');
+  const activeGroup = useMemo(() => {
+    if (!activeGroupId) return null;
+    const found = groups.find((g) => g.id === activeGroupId);
+    if (!found) return null;
+    if (activeGroupMembers.length > 0) {
+      return { ...found, memberIds: activeGroupMembers.map((m) => m.id) };
     }
-  }, []);
+    return found;
+  }, [activeGroupId, groups, activeGroupMembers]);
 
-  // Auth actions
+  // Auth handlers
+  const handleGoogleSignIn = async () => {
+    const fbUser = await signInWithGoogleCloud();
+    const account = await ensureUserDocuments(fbUser);
+    setCurrentUser(account);
+  };
+
   const handleSignIn = async (email: string, password: string) => {
-    const user = await backend.signIn({ email, password });
-    setCurrentUserId(user.id);
-    refreshSnapshot();
-    setRoute('feed');
+    const fbUser = await signInWithEmailCloud(email, password);
+    if (!fbUser.emailVerified) {
+      throw new Error('ERR_VERIFY_EMAIL');
+    }
+    const account = await ensureUserDocuments(fbUser);
+    setCurrentUser(account);
   };
 
   const handleSignUp = async (
@@ -126,33 +365,47 @@ export default function App() {
     password: string,
     avatar: AvatarConfig,
   ) => {
-    const user = await backend.signUp({ name, email, password, avatar });
-    setCurrentUserId(user.id);
-    refreshSnapshot();
-    setRoute('feed');
+    const fbUser = await signUpWithEmailCloud(name, email, password, avatar);
+    if (!fbUser.emailVerified) {
+      throw new Error('ERR_VERIFY_EMAIL');
+    }
+    const account = await ensureUserDocuments(fbUser, name, avatar);
+    setCurrentUser(account);
   };
 
   const handleSignOut = async () => {
-    await backend.signOut();
-    setCurrentUserId(null);
+    await signOutCloud();
+    setCurrentUser(null);
     setActiveGroupId(null);
     setActiveCallRoom(null);
     setDrawerOpen(false);
     setRoute('signin');
   };
 
-  // Profile actions
+  // Profile handlers
   const handleUpdateProfile = async (updates: {
     name?: string;
     bio?: string;
     avatar?: AvatarConfig;
   }) => {
     if (!currentUser) return;
-    await backend.updateProfile(currentUser.id, updates);
-    refreshSnapshot();
+    await updateUserProfileCloud(currentUser.id, updates);
+    const refreshed = await refreshPublicUserProfile(currentUser.id);
+    if (refreshed) {
+      setCurrentUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              name: refreshed.name,
+              bio: refreshed.bio,
+              avatar: refreshed.avatar,
+            }
+          : prev,
+      );
+    }
   };
 
-  // Story actions
+  // Story handlers (24h worldwide cloud sync)
   const handleCreateStory = async (input: {
     text: string;
     backgroundColor: string;
@@ -161,26 +414,23 @@ export default function App() {
     mediaUrl?: string | null;
   }) => {
     if (!currentUser) return;
-    await backend.createStory({ authorId: currentUser.id, ...input });
-    refreshSnapshot();
+    await createStoryCloud(currentUser, input);
   };
 
   const handleMarkStoryViewed = useCallback(
-    async (storyId: string) => {
+    (storyId: string) => {
       if (!currentUser) return;
-      await backend.markStoryViewed(storyId, currentUser.id);
-      refreshSnapshot();
+      void markStoryViewedCloud(storyId, currentUser.id);
     },
-    [currentUser, refreshSnapshot],
+    [currentUser],
   );
 
   const handleDeleteStory = async (storyId: string) => {
     if (!currentUser) return;
-    await backend.deleteStory(storyId, currentUser.id);
-    refreshSnapshot();
+    await deleteStoryCloud(storyId);
   };
 
-  // Post actions
+  // Post handlers (worldwide cloud sync)
   const handlePublishPost = async (input: {
     text: string;
     mediaKind?: MediaKind;
@@ -188,45 +438,38 @@ export default function App() {
     mediaUrl?: string | null;
   }) => {
     if (!currentUser) return;
-    await backend.createPost({ authorId: currentUser.id, ...input });
-    refreshSnapshot();
+    await createPostCloud(currentUser, input);
   };
 
-  const handleToggleLike = async (postId: string) => {
+  const handleToggleLike = async (postId: string, currentlyLiked = false) => {
     if (!currentUser) return;
-    await backend.toggleLikePost(postId, currentUser.id);
-    refreshSnapshot();
+    await toggleLikePostCloud(postId, currentUser.id, currentlyLiked);
   };
 
   const handleToggleFollow = async (targetUserId: string) => {
     if (!currentUser) return;
-    await backend.toggleFollow(currentUser.id, targetUserId);
-    refreshSnapshot();
+    const currentlyFollowing = currentUser.followingIds.includes(targetUserId);
+    await toggleFollowCloud(currentUser.id, targetUserId, currentlyFollowing);
   };
 
   const handleToggleSave = async (postId: string) => {
     if (!currentUser) return;
-    await backend.toggleSavePost(currentUser.id, postId);
-    refreshSnapshot();
+    const currentlySaved = currentUser.savedPostIds.includes(postId);
+    await toggleSavePostCloud(currentUser.id, postId, currentlySaved);
   };
 
   const handleAddComment = async (postId: string, text: string) => {
     if (!currentUser) return;
-    await backend.addComment(postId, currentUser.id, text);
-    refreshSnapshot();
+    await addCommentCloud(postId, currentUser, text);
   };
 
   const handleUpdatePostText = async (postId: string, text: string) => {
-    if (!currentUser) return;
-    await backend.updatePostText(postId, currentUser.id, text);
-    refreshSnapshot();
+    await updatePostTextCloud(postId, text);
     showToast(t.postUpdated);
   };
 
   const handleDeletePost = async (postId: string) => {
-    if (!currentUser) return;
-    await backend.deletePost(postId, currentUser.id);
-    refreshSnapshot();
+    await deletePostCloud(postId);
   };
 
   const handleSharePost = async (post: Post) => {
@@ -241,26 +484,23 @@ export default function App() {
     }
   };
 
-  // Chat & Group actions
+  // Chat & Unique Group Deep Link handlers
   const handleCreateGroup = async (input: {
     name: string;
     inviteCode: string;
     avatar: AvatarConfig;
   }) => {
     if (!currentUser) return;
-    const group = await backend.createGroup({
-      ...input,
-      createdBy: currentUser.id,
-    });
-    refreshSnapshot();
+    const group = await createGroupCloud(currentUser, input);
+    setGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [group, ...prev]));
     setActiveGroupId(group.id);
     setRoute('group');
   };
 
   const handleJoinGroupByLink = async (rawLink: string) => {
     if (!currentUser) return;
-    const group = await backend.joinGroupByLink(rawLink, currentUser.id);
-    refreshSnapshot();
+    const group = await joinGroupByLinkCloud(rawLink, currentUser);
+    setGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [group, ...prev]));
     setActiveGroupId(group.id);
     setRoute('group');
   };
@@ -269,20 +509,16 @@ export default function App() {
     text: string;
     mediaKind?: MediaKind;
     mediaId?: string | null;
+    mediaUrl?: string | null;
   }) => {
     if (!currentUser || !activeGroup) return;
-    await backend.sendMessage({
-      groupId: activeGroup.id,
-      senderId: currentUser.id,
-      ...input,
-    });
-    refreshSnapshot();
+    await sendGroupMessageCloud(activeGroup.id, currentUser, input);
   };
 
   const handleLeaveGroup = async () => {
     if (!currentUser || !activeGroup) return;
-    await backend.leaveGroup(activeGroup.id, currentUser.id);
-    refreshSnapshot();
+    await leaveGroupCloud(activeGroup.id, currentUser.id);
+    setGroups((prev) => prev.filter((g) => g.id !== activeGroup.id));
     setActiveGroupId(null);
     setRoute('chat');
   };
@@ -296,19 +532,20 @@ export default function App() {
     }
   };
 
-  // Video call actions
+  // Unique Live Video Call handlers
   const handleCreateCall = async (group?: { id: string; name: string }) => {
     if (!currentUser) return;
-    const room = await backend.createCallRoom(currentUser.id, group);
-    refreshSnapshot();
+    const room = await createCallRoomCloud(currentUser, group);
     setPreviousRouteBeforeCall(route === 'group' ? 'group' : 'chat');
     setActiveCallRoom(room);
     setRoute('call');
   };
 
   const handleJoinCallByLink = async (rawLink: string) => {
-    const room = await backend.resolveCallRoom(rawLink);
-    if (!room) return;
+    const room = await resolveCallRoomCloud(rawLink);
+    if (!room) {
+      throw new Error('ERR_CALL_NOT_FOUND');
+    }
     setPreviousRouteBeforeCall('chat');
     setActiveCallRoom(room);
     setRoute('call');
@@ -321,7 +558,12 @@ export default function App() {
 
   // Splash Screen
   if (route === 'splash') {
-    return <SplashScreen language={language} onComplete={handleSplashComplete} />;
+    return (
+      <SplashScreen
+        language={language}
+        onComplete={() => setSplashDone(true)}
+      />
+    );
   }
 
   // Auth Screens
@@ -330,15 +572,16 @@ export default function App() {
       <AuthScreen
         mode={route === 'signup' ? 'signup' : 'signin'}
         language={language}
-        backendStatus={backendStatus}
+        backendStatus={FIREBASE_STATUS}
         onSwitchMode={(next) => setRoute(next)}
+        onGoogleSignIn={handleGoogleSignIn}
         onSignIn={handleSignIn}
         onSignUp={handleSignUp}
       />
     );
   }
 
-  // Dedicated full-screen Video Call Preview (PDF Page 11)
+  // Dedicated full-screen Live Video Call Room
   if (route === 'call' && activeCallRoom) {
     return (
       <>
@@ -358,15 +601,14 @@ export default function App() {
     );
   }
 
-  // Dedicated full-screen Group Chat Room (PDF Page 15)
+  // Dedicated full-screen Group Chat Room
   if (route === 'group' && activeGroup) {
-    const roomMessages = snapshot.messages[activeGroup.id] || [];
     return (
       <>
         <GroupRoomView
           language={language}
           group={activeGroup}
-          messages={roomMessages}
+          messages={activeGroupMessages}
           currentUser={currentUser}
           usersById={usersById}
           onBack={() => setRoute('chat')}
@@ -386,7 +628,6 @@ export default function App() {
     );
   }
 
-  // Standard authenticated shell with TopBar + Slide-out Drawer
   return (
     <div className="min-h-dvh kemet-canvas flex flex-col">
       <TopBar
@@ -406,19 +647,17 @@ export default function App() {
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 sm:px-6 py-5 pb-14">
         {route === 'feed' && (
           <div className="space-y-5 animate-smke-fade-up">
-            {/* Horizontal Stories row */}
             <StoriesRow
               language={language}
               currentUser={currentUser}
               usersById={usersById}
-              stories={snapshot.stories}
+              stories={stories}
               layoutGuideEnabled={layoutGuideEnabled}
               onCreateStory={handleCreateStory}
               onMarkViewed={handleMarkStoryViewed}
               onDeleteStory={handleDeleteStory}
             />
 
-            {/* Post composer directly below stories */}
             <PostComposer
               language={language}
               user={currentUser}
@@ -426,8 +665,7 @@ export default function App() {
               onPublish={handlePublishPost}
             />
 
-            {/* Public feed — STRICTLY user-published posts only */}
-            {snapshot.posts.length === 0 ? (
+            {posts.length === 0 ? (
               <section className="rounded-[30px] kemet-card-solid px-6 py-16 text-center flex flex-col items-center gap-3">
                 <div className="w-12 h-12 rounded-full bg-[#0A0042] text-[#F5F2EF] inline-flex items-center justify-center mb-1">
                   <Feather className="w-5 h-5" />
@@ -454,11 +692,11 @@ export default function App() {
               </section>
             ) : (
               <div className="space-y-4">
-                {snapshot.posts.map((post) => {
+                {posts.map((post) => {
                   const author = usersById[post.authorId];
                   if (!author) return null;
                   return (
-                    <PostCard
+                    <CloudPostItem
                       key={post.id}
                       language={language}
                       post={post}
@@ -486,7 +724,7 @@ export default function App() {
             language={language}
             user={currentUser}
             usersById={usersById}
-            posts={snapshot.posts}
+            posts={posts}
             layoutGuideEnabled={layoutGuideEnabled}
             onUpdateProfile={handleUpdateProfile}
             onPublishPost={handlePublishPost}
@@ -503,7 +741,7 @@ export default function App() {
         {route === 'chat' && (
           <ChatHubView
             language={language}
-            groups={userGroups}
+            groups={groups}
             layoutGuideEnabled={layoutGuideEnabled}
             onJoinGroupByLink={handleJoinGroupByLink}
             onCreateGroup={handleCreateGroup}
@@ -518,16 +756,16 @@ export default function App() {
         )}
 
         {route === 'about' && (
-          <AboutView language={language} backendStatus={backendStatus} />
+          <AboutView language={language} backendStatus={FIREBASE_STATUS} />
         )}
 
         {route === 'activities' && (
           <ActivitiesView
             language={language}
             user={currentUser}
-            posts={snapshot.posts}
-            stories={snapshot.stories}
-            groups={snapshot.groups}
+            posts={posts}
+            stories={stories}
+            groups={groups}
           />
         )}
 
@@ -536,7 +774,7 @@ export default function App() {
             language={language}
             currentUser={currentUser}
             usersById={usersById}
-            posts={snapshot.posts}
+            posts={posts}
             onToggleLike={handleToggleLike}
             onToggleFollow={handleToggleFollow}
             onToggleSave={handleToggleSave}
@@ -553,7 +791,7 @@ export default function App() {
         language={language}
         user={currentUser}
         activeRoute={route}
-        backendStatus={backendStatus}
+        backendStatus={FIREBASE_STATUS}
         layoutGuideEnabled={layoutGuideEnabled}
         onClose={() => setDrawerOpen(false)}
         onNavigate={(next) => setRoute(next)}
@@ -570,5 +808,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <SmartKemetApp />
+    </ErrorBoundary>
   );
 }

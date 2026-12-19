@@ -15,6 +15,8 @@ export interface Translations {
   emailPlaceholder: string;
   passwordPlaceholder: string;
   namePlaceholder: string;
+  continueWithGoogle: string;
+  orDivider: string;
   chooseAvatarColor: string;
   uploadPhoto: string;
   removePhoto: string;
@@ -151,6 +153,8 @@ const EN: Translations = {
   emailPlaceholder: 'you@example.com',
   passwordPlaceholder: 'At least 6 characters',
   namePlaceholder: 'Your full name',
+  continueWithGoogle: 'Continue with Google',
+  orDivider: 'or use email',
   chooseAvatarColor: 'Color',
   uploadPhoto: 'Upload photo',
   removePhoto: 'Remove photo',
@@ -291,6 +295,18 @@ const EN: Translations = {
     ERR_INVALID_URL: 'Please enter a valid http(s) media URL.',
     ERR_EMPTY_POST: 'Write a message or attach a photo or video before publishing.',
     ERR_EMPTY_STORY: 'Write a note or attach a photo or video for your story.',
+    ERR_AUTH_CANCELLED: 'Sign-in popup was closed. Please try again.',
+    ERR_UNAUTHORIZED_DOMAIN:
+      'Add this domain in Firebase Console → Authentication → Settings → Authorized domains.',
+    ERR_EMAIL_AUTH_DISABLED:
+      'Use "Continue with Google" above, or enable Email/Password sign-in in Firebase Console.',
+    ERR_VERIFY_EMAIL:
+      'Please verify your email address from the link we sent before signing in.',
+    ERR_VIDEO_STORAGE_UNAVAILABLE:
+      'Direct video upload requires Firebase Storage rules. Paste an https:// video link instead.',
+    ERR_IMAGE_TOO_LARGE: 'This image is too large. Please choose a smaller photo.',
+    ERR_INVALID_IMAGE: 'Could not read this image file. Please choose another photo.',
+    ERR_CALL_NOT_FOUND: 'No active call matches that link. Check the link or create a new call.',
     ERR_GENERIC: 'Something went wrong. Please try again.',
   },
 };
@@ -310,6 +326,8 @@ const AR: Translations = {
   emailPlaceholder: 'you@example.com',
   passwordPlaceholder: '6 أحرف على الأقل',
   namePlaceholder: 'اكتب اسمك الكامل',
+  continueWithGoogle: 'المتابعة باستخدام Google',
+  orDivider: 'أو بالبريد الإلكتروني',
   chooseAvatarColor: 'اللون',
   uploadPhoto: 'رفع صورة',
   removePhoto: 'إزالة الصورة',
@@ -448,6 +466,17 @@ const AR: Translations = {
     ERR_INVALID_URL: 'يرجى إدخال رابط وسائط صحيح يبدأ بـ http أو https.',
     ERR_EMPTY_POST: 'اكتب نصًا أو أرفق صورة أو فيديو قبل النشر.',
     ERR_EMPTY_STORY: 'اكتب ملاحظة أو أرفق صورة أو فيديو للقصّة.',
+    ERR_AUTH_CANCELLED: 'تم إغلاق نافذة تسجيل الدخول. حاول مرة أخرى.',
+    ERR_UNAUTHORIZED_DOMAIN:
+      'أضف هذا الدومين في Firebase Console → Authentication → Settings → Authorized domains.',
+    ERR_EMAIL_AUTH_DISABLED:
+      'استخدم زر Google أعلاه أو فعّل تسجيل البريد وكلمة المرور من لوحة Firebase.',
+    ERR_VERIFY_EMAIL: 'يرجى تأكيد بريدك الإلكتروني من الرابط المرسل قبل تسجيل الدخول.',
+    ERR_VIDEO_STORAGE_UNAVAILABLE:
+      'رفع الفيديو المباشر يحتاج تفعيل Firebase Storage. الصق رابط فيديو https:// بدلًا من ذلك.',
+    ERR_IMAGE_TOO_LARGE: 'حجم الصورة كبير جدًا. اختر صورة أصغر.',
+    ERR_INVALID_IMAGE: 'تعذر قراءة ملف الصورة.',
+    ERR_CALL_NOT_FOUND: 'لا توجد مكالمة نشطة مطابقة لهذا الرابط.',
     ERR_GENERIC: 'حدث خطأ ما. يرجى المحاولة مرة أخرى.',
   },
 };

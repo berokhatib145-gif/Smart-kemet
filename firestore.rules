@@ -1,0 +1,481 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHex(color) {
+      return color is string && color.size() >= 4 && color.size() <= 20 && color.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidOptionalMediaUrl(url) {
+      return url is string && url.size() <= 2048 && (url == '' || url.matches('^https?://.+'));
+    }
+
+    function isValidAvatarUrl(url) {
+      return url is string && url.size() <= 500000 && (
+        url == '' ||
+        url.matches('^https?://.+') ||
+        url.matches('^data:image/(jpeg|jpg|png|webp);base64,.+')
+      );
+    }
+
+    function isValidStringList(list, maxLen) {
+      return list is list && list.size() <= maxLen && (list.size() == 0 || list[0] is string);
+    }
+
+    function isValidPublicUser(data) {
+      return data.keys().hasAll(['displayName', 'avatarColor', 'avatarUrl', 'bio', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'avatarColor', 'avatarUrl', 'bio', 'createdAt', 'updatedAt'])
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidHex(data.avatarColor)
+        && isValidAvatarUrl(data.avatarUrl)
+        && data.bio is string && data.bio.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateUser(data) {
+      return data.keys().hasAll(['email', 'followingIds', 'savedPostIds', 'joinedGroupIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'followingIds', 'savedPostIds', 'joinedGroupIds', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() <= 254
+        && isValidStringList(data.followingIds, 500)
+        && isValidStringList(data.savedPostIds, 500)
+        && isValidStringList(data.joinedGroupIds, 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaObject(data) {
+      return data.keys().hasAll(['ownerId', 'kind', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'kind', 'dataUrl', 'createdAt'])
+        && data.ownerId == request.auth.uid
+        && data.kind == 'image'
+        && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 480000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.+')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl',
+          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl',
+          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidHex(data.authorAvatarColor)
+        && isValidAvatarUrl(data.authorAvatarUrl)
+        && data.text is string && data.text.size() <= 3000
+        && data.mediaKind in ['', 'image', 'video']
+        && data.mediaId is string && data.mediaId.size() <= 128
+        && isValidOptionalMediaUrl(data.mediaUrl)
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPostLike(data, postId, uid) {
+      return data.keys().hasAll(['postId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['postId', 'userId', 'createdAt'])
+        && data.postId == postId
+        && data.userId == uid
+        && data.userId == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPostComment(data, postId) {
+      return data.keys().hasAll([
+          'postId', 'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'postId', 'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl', 'text', 'createdAt'
+        ])
+        && data.postId == postId
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidHex(data.authorAvatarColor)
+        && isValidAvatarUrl(data.authorAvatarUrl)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStory(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl',
+          'text', 'backgroundColor', 'mediaKind', 'mediaId', 'mediaUrl', 'createdAt', 'expiresAtMs'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl',
+          'text', 'backgroundColor', 'mediaKind', 'mediaId', 'mediaUrl', 'createdAt', 'expiresAtMs'
+        ])
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidHex(data.authorAvatarColor)
+        && isValidAvatarUrl(data.authorAvatarUrl)
+        && data.text is string && data.text.size() <= 300
+        && isValidHex(data.backgroundColor)
+        && data.mediaKind in ['', 'image', 'video']
+        && data.mediaId is string && data.mediaId.size() <= 128
+        && isValidOptionalMediaUrl(data.mediaUrl)
+        && data.createdAt is timestamp
+        && data.expiresAtMs is int
+        && data.expiresAtMs > request.time.toMillis()
+        && data.expiresAtMs <= request.time.toMillis() + 86700000;
+    }
+
+    function isValidStoryView(data, uid) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId == uid
+        && data.userId == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroup(data) {
+      return data.keys().hasAll([
+          'name', 'inviteCode', 'inviteLink', 'avatarColor', 'avatarUrl', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'inviteCode', 'inviteLink', 'avatarColor', 'avatarUrl', 'createdBy', 'createdAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32
+        && data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.inviteLink is string && data.inviteLink.size() >= 1 && data.inviteLink.size() <= 512
+        && isValidHex(data.avatarColor)
+        && isValidAvatarUrl(data.avatarUrl)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupInvite(data, inviteCode) {
+      return data.keys().hasAll(['groupId', 'groupName', 'avatarColor', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['groupId', 'groupName', 'avatarColor', 'createdBy', 'createdAt'])
+        && isValidId(inviteCode)
+        && isValidId(data.groupId)
+        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 80
+        && isValidHex(data.avatarColor)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupMember(data, uid) {
+      return data.keys().hasAll(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'inviteCode', 'joinedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'inviteCode', 'joinedAt'])
+        && data.userId == uid
+        && data.userId == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidHex(data.avatarColor)
+        && isValidAvatarUrl(data.avatarUrl)
+        && data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32
+        && data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGroupMessage(data) {
+      return data.keys().hasAll([
+          'senderId', 'senderName', 'senderAvatarColor', 'senderAvatarUrl',
+          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'senderId', 'senderName', 'senderAvatarColor', 'senderAvatarUrl',
+          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'createdAt'
+        ])
+        && data.senderId == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && isValidHex(data.senderAvatarColor)
+        && isValidAvatarUrl(data.senderAvatarUrl)
+        && data.text is string && data.text.size() <= 2000
+        && data.mediaKind in ['', 'image', 'video']
+        && data.mediaId is string && data.mediaId.size() <= 128
+        && isValidOptionalMediaUrl(data.mediaUrl)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCallRoom(data, callCode) {
+      return data.keys().hasAll(['code', 'link', 'groupId', 'groupName', 'createdBy', 'active', 'createdAt'])
+        && data.keys().hasOnly(['code', 'link', 'groupId', 'groupName', 'createdBy', 'active', 'createdAt'])
+        && data.code == callCode
+        && data.code.size() >= 6 && data.code.size() <= 32 && data.code.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.link is string && data.link.size() >= 1 && data.link.size() <= 512
+        && data.groupId is string && data.groupId.size() <= 128
+        && data.groupName is string && data.groupName.size() <= 80
+        && data.createdBy == request.auth.uid
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCallParticipant(data, uid) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'avatarColor', 'avatarUrl',
+          'micOn', 'camOn', 'screenSharing', 'handRaised', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'avatarColor', 'avatarUrl',
+          'micOn', 'camOn', 'screenSharing', 'handRaised', 'joinedAt', 'updatedAt'
+        ])
+        && data.userId == uid
+        && data.userId == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidHex(data.avatarColor)
+        && isValidAvatarUrl(data.avatarUrl)
+        && data.micOn is bool
+        && data.camOn is bool
+        && data.screenSharing is bool
+        && data.handRaised is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCallSignal(data) {
+      return data.keys().hasAll(['fromUid', 'type', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'type', 'payload', 'createdAt'])
+        && data.fromUid == request.auth.uid
+        && data.type in ['offer', 'answer', 'candidate']
+        && data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 32000
+        && data.createdAt is timestamp;
+    }
+
+    function isGroupMember(groupId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function isCallParticipant(callCode) {
+      return isSignedIn() && exists(/databases/$(database)/documents/calls/$(callCode)/participants/$(request.auth.uid));
+    }
+
+    // 1. Public profiles (NO email / PII)
+    match /publicUsers/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if false;
+      allow create: if isVerified() && isOwner(uid) && isValidId(uid)
+        && isValidPublicUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(uid) && isValidId(uid)
+        && isValidPublicUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarColor', 'avatarUrl', 'bio', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 2. Private user PII (strictly owner-only)
+    match /privateUsers/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isVerified() && isOwner(uid) && isValidId(uid)
+        && isValidPrivateUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(uid) && isValidId(uid)
+        && isValidPrivateUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['followingIds', 'savedPostIds', 'joinedGroupIds', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 3. Immutable uploaded image media (separate from frequently updated docs)
+    match /media/{mediaId} {
+      allow get: if isSignedIn() && isValidId(mediaId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(mediaId)
+        && isValidMediaObject(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(mediaId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. Public worldwide posts
+    match /posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) && existing().visibility == 'public';
+      allow list: if isSignedIn() && existing().visibility == 'public';
+      allow create: if isVerified() && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(postId)
+        && isValidPost(incoming())
+        && existing().authorId == request.auth.uid
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'authorName', 'authorAvatarColor', 'authorAvatarUrl', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      match /likes/{uid} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(uid);
+        allow list: if isSignedIn() && existing().postId == postId;
+        allow create: if isVerified() && isValidId(postId) && isValidId(uid) && isOwner(uid)
+          && isValidPostLike(incoming(), postId, uid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId));
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(postId) && isValidId(uid) && isOwner(uid);
+      }
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId);
+        allow list: if isSignedIn() && existing().postId == postId;
+        allow create: if isVerified() && isValidId(postId) && isValidId(commentId)
+          && isValidPostComment(incoming(), postId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId));
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(postId) && isValidId(commentId)
+          && existing().authorId == request.auth.uid;
+      }
+    }
+
+    // 5. Public 24-hour expiring stories
+    match /stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId);
+      allow list: if isSignedIn() && existing().expiresAtMs > request.time.toMillis();
+      allow create: if isVerified() && isValidId(storyId)
+        && isValidStory(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(storyId)
+        && (existing().authorId == request.auth.uid || existing().expiresAtMs <= request.time.toMillis());
+
+      match /views/{uid} {
+        allow get: if isSignedIn() && isValidId(storyId) && isValidId(uid) && isOwner(uid);
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+        allow create: if isVerified() && isValidId(storyId) && isValidId(uid) && isOwner(uid)
+          && isValidStoryView(incoming(), uid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/stories/$(storyId));
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // 6. Chat groups (access gated by /members subcollection)
+    match /groups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(groupId)
+        && isValidGroup(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/groupInvites/$(incoming().inviteCode))
+        && existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(groupId) && existing().createdBy == request.auth.uid;
+
+      match /members/{uid} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(uid) && (isOwner(uid) || isGroupMember(groupId));
+        allow list: if isGroupMember(groupId);
+        allow create: if isVerified() && isValidId(groupId) && isValidId(uid) && isOwner(uid)
+          && isValidGroupMember(incoming(), uid)
+          && incoming().joinedAt == request.time
+          && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.inviteCode == incoming().inviteCode;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(groupId) && isValidId(uid) && isOwner(uid);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId) && isValidId(messageId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
+        allow create: if isVerified() && isValidId(groupId) && isValidId(messageId)
+          && isValidGroupMessage(incoming())
+          && incoming().createdAt == request.time
+          && isGroupMember(groupId);
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(groupId) && isValidId(messageId)
+          && existing().senderId == request.auth.uid
+          && isGroupMember(groupId);
+      }
+    }
+
+    // 7. Invite code -> Group lookup (get-only, never list)
+    match /groupInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(inviteCode)
+        && isValidGroupInvite(incoming(), inviteCode)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/groups/$(incoming().groupId));
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(inviteCode) && existing().createdBy == request.auth.uid;
+    }
+
+    // 8. Live video meeting rooms (get-only by exact unique call code)
+    match /calls/{callCode} {
+      allow get: if isSignedIn() && isValidId(callCode);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(callCode)
+        && isValidCallRoom(incoming(), callCode)
+        && incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(callCode)
+        && isValidCallRoom(incoming(), callCode)
+        && existing().createdBy == request.auth.uid
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active']);
+      allow delete: if isVerified() && isValidId(callCode) && existing().createdBy == request.auth.uid;
+
+      match /participants/{uid} {
+        allow get: if isSignedIn() && isValidId(callCode) && isValidId(uid) && (isOwner(uid) || isCallParticipant(callCode));
+        allow list: if isCallParticipant(callCode);
+        allow create: if isVerified() && isValidId(callCode) && isValidId(uid) && isOwner(uid)
+          && isValidCallParticipant(incoming(), uid)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/calls/$(callCode));
+        allow update: if isVerified() && isValidId(callCode) && isValidId(uid) && isOwner(uid)
+          && isValidCallParticipant(incoming(), uid)
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarColor', 'avatarUrl', 'micOn', 'camOn', 'screenSharing', 'handRaised', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(callCode) && isValidId(uid) && isOwner(uid);
+
+        match /signals/{signalId} {
+          allow get: if isSignedIn() && isValidId(callCode) && isValidId(uid) && isValidId(signalId) && isOwner(uid);
+          allow list: if isSignedIn() && isOwner(uid);
+          allow create: if isVerified() && isValidId(callCode) && isValidId(uid) && isValidId(signalId)
+            && isValidCallSignal(incoming())
+            && incoming().createdAt == request.time
+            && isCallParticipant(callCode);
+          allow update: if false;
+          allow delete: if isVerified() && isValidId(callCode) && isValidId(uid) && isValidId(signalId) && isOwner(uid);
+        }
+      }
+    }
+  }
+}

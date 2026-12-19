@@ -1,7 +1,7 @@
 import React from 'react';
 import { Bookmark, Compass, Database } from 'lucide-react';
 import { BrandLockup } from './BrandMark';
-import { PostCard } from './PostCard';
+import { CloudPostItem } from './CloudPostItem';
 import type {
   BackendStatus,
   ChatGroup,
@@ -91,7 +91,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({
   const t = TRANSLATIONS[language];
   const myPostsCount = posts.filter((p) => p.authorId === user.id).length;
   const myStoriesCount = stories.filter((s) => s.authorId === user.id).length;
-  const myGroupsCount = groups.filter((g) => g.memberIds.includes(user.id)).length;
+  const myGroupsCount = groups.length;
   const total = myPostsCount + myStoriesCount + myGroupsCount;
 
   return (
@@ -136,7 +136,7 @@ interface SavedPostsViewProps {
   currentUser: UserAccount;
   usersById: Record<string, UserAccount>;
   posts: Post[];
-  onToggleLike: (postId: string) => void;
+  onToggleLike: (postId: string, currentlyLiked?: boolean) => void;
   onToggleFollow: (authorId: string) => void;
   onToggleSave: (postId: string) => void;
   onAddComment: (postId: string, text: string) => Promise<void>;
@@ -181,13 +181,14 @@ export const SavedPostsView: React.FC<SavedPostsViewProps> = ({
             const author = usersById[post.authorId];
             if (!author) return null;
             return (
-              <PostCard
+              <CloudPostItem
                 key={post.id}
                 language={language}
                 post={post}
                 author={author}
                 currentUser={currentUser}
                 usersById={usersById}
+                layoutGuideEnabled={false}
                 onToggleLike={onToggleLike}
                 onToggleFollow={onToggleFollow}
                 onToggleSave={onToggleSave}

@@ -101,15 +101,62 @@ export function buildInviteLink(prefix: 'group' | 'call', code: string): string 
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : 'https://smartkemet.app';
-  return `${origin}/#/${prefix}/${code}`;
+  return `${origin}/?join=${prefix}&code=${encodeURIComponent(code)}`;
+}
+
+export interface ParsedInviteTarget {
+  type: 'group' | 'call';
+  code: string;
+}
+
+export function extractInviteTarget(rawInput: string): ParsedInviteTarget | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  try {
+    const maybeUrl = new URL(
+      trimmed.startsWith('http://') || trimmed.startsWith('https://')
+        ? trimmed
+        : `https://placeholder.local${trimmed.startsWith('/') ? '' : '/'}${trimmed}`,
+    );
+    const joinType = maybeUrl.searchParams.get('join')?.toLowerCase();
+    const joinCode = maybeUrl.searchParams.get('code');
+    if ((joinType === 'group' || joinType === 'call') && joinCode) {
+      return { type: joinType, code: joinCode.replace(/[^A-Za-z0-9_-]/g, '') };
+    }
+    const groupParam = maybeUrl.searchParams.get('group');
+    if (groupParam) {
+      return { type: 'group', code: groupParam.replace(/[^A-Za-z0-9_-]/g, '') };
+    }
+    const callParam = maybeUrl.searchParams.get('call');
+    if (callParam) {
+      return { type: 'call', code: callParam.replace(/[^A-Za-z0-9_-]/g, '') };
+    }
+  } catch {
+    // Fall through to regex parsing
+  }
+
+  const hashMatch = trimmed.match(/#\/(group|call)\/([A-Za-z0-9_-]+)/i);
+  if (hashMatch) {
+    return {
+      type: hashMatch[1].toLowerCase() as 'group' | 'call',
+      code: hashMatch[2],
+    };
+  }
+  const pathMatch = trimmed.match(/\/(group|call)\/([A-Za-z0-9_-]+)/i);
+  if (pathMatch) {
+    return {
+      type: pathMatch[1].toLowerCase() as 'group' | 'call',
+      code: pathMatch[2],
+    };
+  }
+  return null;
 }
 
 export function extractInviteCode(rawInput: string): string {
+  const parsed = extractInviteTarget(rawInput);
+  if (parsed?.code) return parsed.code;
   const trimmed = rawInput.trim();
   if (!trimmed) return '';
-  const hashMatch = trimmed.match(/#\/(?:group|call)\/([A-Za-z0-9_-]+)/i);
-  if (hashMatch) return hashMatch[1];
-  const pathMatch = trimmed.match(/\/(?:group|call)\/([A-Za-z0-9_-]+)/i);
-  if (pathMatch) return pathMatch[1];
   return trimmed.replace(/[^A-Za-z0-9_-]/g, '');
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Film, Image as ImageIcon } from 'lucide-react';
+import { resolveCloudMediaUrl } from '../services/cloudMedia';
 import { getMediaUrl } from '../services/mediaStore';
 import type { MediaKind } from '../services/types';
 
@@ -16,8 +17,8 @@ interface MediaAssetProps {
 }
 
 /**
- * Renders user-uploaded IndexedDB media or remote http(s) URLs with clean
- * loading & fallback states so broken media frames never appear.
+ * Renders cloud Firestore / Firebase Storage media, remote http(s) URLs, or local
+ * IndexedDB fallback blobs with clean loading & error states.
  */
 export const MediaAsset: React.FC<MediaAssetProps> = ({
   kind,
@@ -44,7 +45,10 @@ export const MediaAsset: React.FC<MediaAssetProps> = ({
     }
     if (mediaId) {
       setLoading(true);
-      getMediaUrl(mediaId).then((url) => {
+      const loader = mediaId.startsWith('cloud_')
+        ? resolveCloudMediaUrl(mediaId)
+        : getMediaUrl(mediaId);
+      loader.then((url) => {
         if (!active) return;
         setSrc(url);
         setLoading(false);

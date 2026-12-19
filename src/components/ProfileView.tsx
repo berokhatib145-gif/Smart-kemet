@@ -3,7 +3,7 @@ import { Camera, Film, Grid3X3, Image as ImageIcon, Pencil } from 'lucide-react'
 import { Avatar } from './Avatar';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { PostComposer } from './PostComposer';
-import { PostCard } from './PostCard';
+import { CloudPostItem } from './CloudPostItem';
 import { MediaAsset } from './MediaAsset';
 import type { AvatarConfig, Language, MediaKind, Post, UserAccount } from '../services/types';
 import { TRANSLATIONS } from '../i18n/translations';
@@ -21,7 +21,7 @@ interface ProfileViewProps {
     mediaId?: string | null;
     mediaUrl?: string | null;
   }) => Promise<void>;
-  onToggleLike: (postId: string) => void;
+  onToggleLike: (postId: string, currentlyLiked?: boolean) => void;
   onToggleFollow: (authorId: string) => void;
   onToggleSave: (postId: string) => void;
   onAddComment: (postId: string, text: string) => Promise<void>;
@@ -224,7 +224,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           ) : (
             myPosts.map((post) => (
-              <PostCard
+              <CloudPostItem
                 key={post.id}
                 language={language}
                 post={post}

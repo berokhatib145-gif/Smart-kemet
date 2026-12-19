@@ -295,9 +295,14 @@ const EN: Translations = {
     ERR_INVALID_URL: 'Please enter a valid http(s) media URL.',
     ERR_EMPTY_POST: 'Write a message or attach a photo or video before publishing.',
     ERR_EMPTY_STORY: 'Write a note or attach a photo or video for your story.',
-    ERR_AUTH_CANCELLED: 'Sign-in popup was closed. Please try again.',
+    ERR_AUTH_CANCELLED: 'Sign-in popup was closed before completing. Please try again.',
+    ERR_POPUP_BLOCKED:
+      'Your browser blocked the Google sign-in popup. Allow pop-ups for this site or open it in Chrome/Safari and try again.',
+    ERR_GOOGLE_AUTH_DISABLED:
+      'Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.',
+    ERR_NETWORK: 'Network error during sign-in. Check your internet connection and try again.',
     ERR_UNAUTHORIZED_DOMAIN:
-      'Add this domain in Firebase Console → Authentication → Settings → Authorized domains.',
+      'This domain is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.',
     ERR_EMAIL_AUTH_DISABLED:
       'Use "Continue with Google" above, or enable Email/Password sign-in in Firebase Console.',
     ERR_VERIFY_EMAIL:
@@ -466,9 +471,14 @@ const AR: Translations = {
     ERR_INVALID_URL: 'يرجى إدخال رابط وسائط صحيح يبدأ بـ http أو https.',
     ERR_EMPTY_POST: 'اكتب نصًا أو أرفق صورة أو فيديو قبل النشر.',
     ERR_EMPTY_STORY: 'اكتب ملاحظة أو أرفق صورة أو فيديو للقصّة.',
-    ERR_AUTH_CANCELLED: 'تم إغلاق نافذة تسجيل الدخول. حاول مرة أخرى.',
+    ERR_AUTH_CANCELLED: 'تم إغلاق نافذة تسجيل الدخول قبل الإكمال. حاول مرة أخرى.',
+    ERR_POPUP_BLOCKED:
+      'قام المتصفح بحظر نافذة تسجيل دخول Google. اسمح بالنوافذ المنبثقة لهذا الموقع أو افتحه في Chrome/Safari ثم حاول مجددًا.',
+    ERR_GOOGLE_AUTH_DISABLED:
+      'تسجيل دخول Google مغلق في لوحة Firebase. فعّله من Authentication → Sign-in method.',
+    ERR_NETWORK: 'خطأ في الاتصال بالإنترنت أثناء تسجيل الدخول. حاول مرة أخرى.',
     ERR_UNAUTHORIZED_DOMAIN:
-      'أضف هذا الدومين في Firebase Console → Authentication → Settings → Authorized domains.',
+      'هذا الدومين غير مضاف بعد. أضفه في Firebase Console → Authentication → Settings → Authorized domains.',
     ERR_EMAIL_AUTH_DISABLED:
       'استخدم زر Google أعلاه أو فعّل تسجيل البريد وكلمة المرور من لوحة Firebase.',
     ERR_VERIFY_EMAIL: 'يرجى تأكيد بريدك الإلكتروني من الرابط المرسل قبل تسجيل الدخول.',

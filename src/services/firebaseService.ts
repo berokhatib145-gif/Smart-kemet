@@ -95,20 +95,35 @@ export interface CallSignalDoc {
 // ---------- Auth ----------
 
 export async function signInWithGoogleCloud(): Promise<FirebaseUser> {
+  let user: FirebaseUser;
   try {
     const res = await signInWithPopup(auth, googleProvider);
-    await ensureUserDocuments(res.user);
-    return res.user;
+    user = res.user;
   } catch (err) {
+    console.error('Google Sign-In error:', err);
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw new Error('ERR_AUTH_CANCELLED');
     }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('ERR_POPUP_BLOCKED');
+    }
     if (code === 'auth/unauthorized-domain') {
       throw new Error('ERR_UNAUTHORIZED_DOMAIN');
     }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('ERR_GOOGLE_AUTH_DISABLED');
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error('ERR_NETWORK');
+    }
+    if (code) {
+      throw new Error(`ERR_FIREBASE:${code}`);
+    }
     throw new Error('ERR_GENERIC');
   }
+  await ensureUserDocuments(user);
+  return user;
 }
 
 export async function signUpWithEmailCloud(

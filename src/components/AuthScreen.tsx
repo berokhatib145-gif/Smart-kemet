@@ -52,18 +52,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [avatar, setAvatar] = useState<AvatarConfig>({ color: '#F5F2EF', imageUrl: null });
   const [customizerOpen, setCustomizerOpen] = useState(false);
-  const [errorKey, setErrorKey] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [googleErrorMsg, setGoogleErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
+  const resolveErrorText = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : 'ERR_GENERIC';
+    if (raw === 'ERR_UNAUTHORIZED_DOMAIN') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return host
+        ? `This domain (${host}) is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+        : t.errors.ERR_UNAUTHORIZED_DOMAIN;
+    }
+    if (raw.startsWith('ERR_FIREBASE:')) {
+      return `Sign-in failed (${raw.slice('ERR_FIREBASE:'.length)}). Please try again.`;
+    }
+    return t.errors[raw] || t.errors.ERR_GENERIC;
+  };
+
   const handleGoogle = async () => {
-    setErrorKey(null);
+    setErrorMsg(null);
+    setGoogleErrorMsg(null);
     setGoogleLoading(true);
     try {
       await onGoogleSignIn();
     } catch (err) {
-      const code = err instanceof Error ? err.message : 'ERR_GENERIC';
-      setErrorKey(t.errors[code] ? code : 'ERR_GENERIC');
+      setGoogleErrorMsg(resolveErrorText(err));
     } finally {
       setGoogleLoading(false);
     }
@@ -71,7 +86,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorKey(null);
+    setErrorMsg(null);
+    setGoogleErrorMsg(null);
     setSubmitting(true);
     try {
       if (mode === 'signin') {
@@ -80,8 +96,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         await onSignUp(name, email, password, avatar);
       }
     } catch (err) {
-      const code = err instanceof Error ? err.message : 'ERR_GENERIC';
-      setErrorKey(t.errors[code] ? code : 'ERR_GENERIC');
+      setErrorMsg(resolveErrorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -108,13 +123,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             type="button"
             onClick={handleGoogle}
             disabled={googleLoading || submitting}
-            className="w-full h-[52px] rounded-full bg-[#F5F2EF] hover:bg-white text-[#0D0052] font-display font-bold text-sm inline-flex items-center justify-center gap-3 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer mb-5"
+            className="w-full h-[52px] rounded-full bg-[#F5F2EF] hover:bg-white text-[#0D0052] font-display font-bold text-sm inline-flex items-center justify-center gap-3 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer mb-2"
           >
             <GoogleIcon />
-            <span>{googleLoading ? '...' : t.continueWithGoogle}</span>
+            <span>{googleLoading ? 'Opening Google...' : t.continueWithGoogle}</span>
           </button>
 
-          <div className="flex items-center gap-3 mb-5">
+          {googleErrorMsg && (
+            <p
+              role="alert"
+              className="mb-4 mt-1.5 rounded-2xl bg-[#BA0606]/25 border border-[#FFBABA]/35 px-3.5 py-2.5 text-xs text-[#FFD6D6] text-center leading-relaxed"
+            >
+              {googleErrorMsg}
+            </p>
+          )}
+
+          <div className="flex items-center gap-3 mt-3 mb-5">
             <span className="h-px flex-1 bg-[#F5F2EF]/15" />
             <span className="text-[11px] uppercase tracking-wider text-[#F5F2EF]/50">
               {t.orDivider}
@@ -210,9 +234,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           </div>
 
-          {errorKey && (
+          {errorMsg && (
             <p role="alert" className="mt-4 text-xs text-[#FFBABA] text-center leading-relaxed">
-              {t.errors[errorKey]}
+              {errorMsg}
             </p>
           )}
         </div>
@@ -222,7 +246,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           <button
             type="button"
             onClick={() => {
-              setErrorKey(null);
+              setErrorMsg(null);
+              setGoogleErrorMsg(null);
               onSwitchMode(mode === 'signin' ? 'signup' : 'signin');
             }}
             className="text-[#E6B84D] hover:underline font-semibold cursor-pointer"

@@ -1,0 +1,229 @@
+@import "tailwindcss";
+
+:root {
+  /* Royal indigo / midnight blue palette matched to attached background image */
+  --kemet-bg-top: #07002f;
+  --kemet-bg-mid: #14008f;
+  --kemet-bg-bottom: #050023;
+  --kemet-card: #0c004d;
+  --kemet-surface: #0e0059;
+  --kemet-surface-soft: #17007a;
+  --kemet-input: #09003a;
+  --kemet-cream: #f5f2ef;
+  --kemet-cream-muted: #e2e4f0;
+  --kemet-ink-dark: #0d0052;
+  --kemet-gold: #e6b84d;
+  --kemet-hangup: #ba0606;
+  --font-display: 'Outfit', 'Cairo', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', 'Cairo', system-ui, sans-serif;
+  --font-arabic: 'Cairo', 'Outfit', system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    background-color: #07002f;
+    color: var(--kemet-cream);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html[lang='ar'] {
+    font-family: var(--font-arabic);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: #07002f;
+    background-image: url('/assets/aistudio/__fa5fb2a7.png');
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    background-attachment: fixed;
+    color: var(--kemet-cream);
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--kemet-gold);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+html[lang='ar'] .font-display {
+  font-family: var(--font-arabic);
+}
+
+/* Exact attached royal midnight blue gradient background */
+.kemet-canvas {
+  background-color: #07002f;
+  background-image: url('/assets/aistudio/__fa5fb2a7.png');
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-attachment: fixed;
+}
+
+.kemet-card {
+  background-color: rgba(12, 0, 77, 0.92);
+  box-shadow:
+    0 20px 44px -18px rgba(2, 0, 18, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.kemet-card-solid {
+  background-color: rgba(14, 0, 89, 0.92);
+  box-shadow:
+    0 16px 34px -16px rgba(2, 0, 18, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.kemet-input {
+  background-color: rgba(8, 0, 52, 0.9);
+  color: #f5f2ef;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 16, 0.4);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.kemet-input::placeholder {
+  color: rgba(245, 242, 239, 0.38);
+}
+
+.kemet-input:focus {
+  outline: none;
+  border-color: rgba(145, 160, 255, 0.55);
+  background-color: rgba(6, 0, 42, 0.96);
+  box-shadow: 0 0 0 3px rgba(100, 118, 255, 0.2);
+}
+
+.kemet-pill-surface {
+  background-color: rgba(14, 0, 89, 0.92);
+  box-shadow:
+    0 14px 30px -14px rgba(2, 0, 18, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.kemet-hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.kemet-hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes smkeMarkIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes smkeDividerGrow {
+  0% {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes smkeLockupSlide {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes smkeFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes smkePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes smkeStoryProgress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.animate-smke-mark {
+  transform-origin: center;
+  animation: smkeMarkIn 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-smke-divider {
+  transform-origin: center;
+  animation: smkeDividerGrow 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-smke-lockup {
+  animation: smkeLockupSlide 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-smke-fade-up {
+  animation: smkeFadeUp 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-smke-pop {
+  animation: smkePopIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-story-progress {
+  transform-origin: left center;
+  animation: smkeStoryProgress 6000ms linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-smke-mark,
+  .animate-smke-divider,
+  .animate-smke-lockup,
+  .animate-smke-fade-up,
+  .animate-smke-pop,
+  .animate-story-progress {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}

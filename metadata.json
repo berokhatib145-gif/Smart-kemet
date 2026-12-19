@@ -1,0 +1,6 @@
+{
+  "name": "Smart kemet",
+  "description": "Smart kemet — raising archaeological awareness. A bilingual Arabic/English heritage community platform for sharing discoveries, stories, posts, group chats, and video calls.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

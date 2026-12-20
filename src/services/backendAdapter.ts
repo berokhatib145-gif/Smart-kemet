@@ -599,6 +599,8 @@ class LocalStorageBackend implements SmartKemetBackend {
       inviteLink: buildInviteLink('group', code),
       avatar: { ...input.avatar },
       memberIds: [input.createdBy],
+      adminIds: [input.createdBy],
+      memberCount: 1,
       createdBy: input.createdBy,
       createdAt: new Date().toISOString(),
     };
@@ -614,8 +616,8 @@ class LocalStorageBackend implements SmartKemetBackend {
     const db = this.readDb();
     const idx = db.groups.findIndex(
       (g) =>
-        g.inviteCode.toLowerCase() === code ||
-        g.inviteLink.toLowerCase() === rawLinkOrCode.trim().toLowerCase(),
+        (g.inviteCode || '').toLowerCase() === code ||
+        (g.inviteLink || '').toLowerCase() === rawLinkOrCode.trim().toLowerCase(),
     );
     if (idx === -1) throw new Error('ERR_GROUP_NOT_FOUND');
     const group = db.groups[idx];

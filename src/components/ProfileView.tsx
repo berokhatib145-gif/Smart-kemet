@@ -5,7 +5,14 @@ import { AvatarCustomizer } from './AvatarCustomizer';
 import { PostComposer } from './PostComposer';
 import { CloudPostItem } from './CloudPostItem';
 import { MediaAsset } from './MediaAsset';
-import type { AvatarConfig, Language, MediaKind, Post, UserAccount } from '../services/types';
+import type {
+  AvatarConfig,
+  Language,
+  MediaKind,
+  Post,
+  PostCategory,
+  UserAccount,
+} from '../services/types';
 import { TRANSLATIONS } from '../i18n/translations';
 
 interface ProfileViewProps {
@@ -17,6 +24,7 @@ interface ProfileViewProps {
   onUpdateProfile: (updates: { name?: string; bio?: string; avatar?: AvatarConfig }) => Promise<void>;
   onPublishPost: (input: {
     text: string;
+    category?: PostCategory | '';
     mediaKind?: MediaKind;
     mediaId?: string | null;
     mediaUrl?: string | null;
@@ -108,6 +116,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <p dir="ltr" className="text-sm text-[#F5F2EF]/72 mt-0.5 break-all">
           {user.email}
         </p>
+        {user.phone && (
+          <p dir="ltr" className="text-xs text-[#F5F2EF]/55 mt-0.5">
+            {user.phone}
+          </p>
+        )}
 
         {/* Optional short bio */}
         <div className="mt-3 max-w-md mx-auto">

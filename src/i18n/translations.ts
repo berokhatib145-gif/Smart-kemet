@@ -8,12 +8,20 @@ export interface Translations {
   signUp: string;
   email: string;
   password: string;
+  phone: string;
   name: string;
   submit: string;
+  sendSignInLink: string;
+  checkInboxTitle: string;
+  checkInboxDesc: string;
+  resendLink: string;
+  useDifferentEmail: string;
+  confirmEmailToFinish: string;
   noAccountPrompt: string;
   haveAccountPrompt: string;
   emailPlaceholder: string;
   passwordPlaceholder: string;
+  phonePlaceholder: string;
   namePlaceholder: string;
   continueWithGoogle: string;
   orDivider: string;
@@ -146,15 +154,23 @@ const EN: Translations = {
   signUp: 'Sign up',
   email: 'Email',
   password: 'Password',
+  phone: 'Phone number',
   name: 'Name',
   submit: 'Submit',
+  sendSignInLink: 'Send sign-in link',
+  checkInboxTitle: 'Check your email',
+  checkInboxDesc: 'We sent a one-click sign-in link (no password needed) to',
+  resendLink: 'Resend link',
+  useDifferentEmail: 'Use another email',
+  confirmEmailToFinish: 'Confirm your email to finish signing in.',
   noAccountPrompt: "Don't have an account?",
   haveAccountPrompt: 'Already have an account?',
   emailPlaceholder: 'you@example.com',
   passwordPlaceholder: 'At least 6 characters',
+  phonePlaceholder: '+20 100 000 0000',
   namePlaceholder: 'Your full name',
   continueWithGoogle: 'Continue with Google',
-  orDivider: 'or use email',
+  orDivider: 'or',
   chooseAvatarColor: 'Color',
   uploadPhoto: 'Upload photo',
   removePhoto: 'Remove photo',
@@ -304,7 +320,19 @@ const EN: Translations = {
     ERR_UNAUTHORIZED_DOMAIN:
       'This domain is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.',
     ERR_EMAIL_AUTH_DISABLED:
-      'Use "Continue with Google" above, or enable Email/Password sign-in in Firebase Console.',
+      'Use "Continue with Google" above, or enable Email/Password in Firebase Console.',
+    ERR_EMAIL_LINK_DISABLED:
+      'Enable "Email link (passwordless sign-in)" under Firebase Console → Authentication → Sign-in method → Email/Password, or use Google above.',
+    ERR_EMAIL_LINK_EXPIRED:
+      'This sign-in link expired or was already used. Request a new link.',
+    ERR_EMAIL_LINK_NEED_EMAIL:
+      'Enter the same email address you used to request this link.',
+    ERR_PHONE_REQUIRED: 'Please enter your phone number.',
+    ERR_INVALID_PHONE: 'Please enter a valid phone number (digits, spaces, or + prefix).',
+    ERR_WRONG_PHONE_FOR_EMAIL: 'This email is already registered with a different phone number.',
+    ERR_EMAIL_REGISTERED_OTHER_METHOD:
+      'This email was registered earlier with a different method. Use Continue with Google or try another email.',
+    ERR_TOO_MANY_REQUESTS: 'Too many requests right now. Wait a moment and try again.',
     ERR_VERIFY_EMAIL:
       'Please verify your email address from the link we sent before signing in.',
     ERR_VIDEO_STORAGE_UNAVAILABLE:
@@ -312,6 +340,8 @@ const EN: Translations = {
     ERR_IMAGE_TOO_LARGE: 'This image is too large. Please choose a smaller photo.',
     ERR_INVALID_IMAGE: 'Could not read this image file. Please choose another photo.',
     ERR_CALL_NOT_FOUND: 'No active call matches that link. Check the link or create a new call.',
+    ERR_AUDIO_TOO_LONG: 'Voice note is too long. Please keep recordings under 25 seconds.',
+    ERR_MIC_UNAVAILABLE: 'Microphone access was denied or unavailable on this device.',
     ERR_GENERIC: 'Something went wrong. Please try again.',
   },
 };
@@ -324,15 +354,23 @@ const AR: Translations = {
   signUp: 'إنشاء حساب',
   email: 'البريد الإلكتروني',
   password: 'كلمة المرور',
+  phone: 'رقم الموبايل',
   name: 'الاسم',
   submit: 'تأكيد',
+  sendSignInLink: 'إرسال رابط الدخول',
+  checkInboxTitle: 'راجع بريدك الإلكتروني',
+  checkInboxDesc: 'أرسلنا رابط دخول مباشر بدون كلمة مرور إلى',
+  resendLink: 'إعادة إرسال الرابط',
+  useDifferentEmail: 'استخدم بريدًا آخر',
+  confirmEmailToFinish: 'أكد بريدك الإلكتروني لإكمال تسجيل الدخول.',
   noAccountPrompt: 'ليس لديك حساب؟',
   haveAccountPrompt: 'لديك حساب بالفعل؟',
   emailPlaceholder: 'you@example.com',
   passwordPlaceholder: '6 أحرف على الأقل',
+  phonePlaceholder: '+20 100 000 0000',
   namePlaceholder: 'اكتب اسمك الكامل',
   continueWithGoogle: 'المتابعة باستخدام Google',
-  orDivider: 'أو بالبريد الإلكتروني',
+  orDivider: 'أو',
   chooseAvatarColor: 'اللون',
   uploadPhoto: 'رفع صورة',
   removePhoto: 'إزالة الصورة',
@@ -480,13 +518,25 @@ const AR: Translations = {
     ERR_UNAUTHORIZED_DOMAIN:
       'هذا الدومين غير مضاف بعد. أضفه في Firebase Console → Authentication → Settings → Authorized domains.',
     ERR_EMAIL_AUTH_DISABLED:
-      'استخدم زر Google أعلاه أو فعّل تسجيل البريد وكلمة المرور من لوحة Firebase.',
+      'استخدم زر Google أعلاه أو فعّل Email/Password من لوحة Firebase.',
+    ERR_EMAIL_LINK_DISABLED:
+      'فعّل خيار Email link (passwordless sign-in) داخل Firebase Console → Authentication → Sign-in method → Email/Password أو استخدم Google أعلاه.',
+    ERR_EMAIL_LINK_EXPIRED: 'انتهت صلاحية رابط الدخول أو استُخدم من قبل. اطلب رابطًا جديدًا.',
+    ERR_EMAIL_LINK_NEED_EMAIL: 'أدخل نفس البريد الإلكتروني الذي طلبت به الرابط.',
+    ERR_PHONE_REQUIRED: 'يرجى إدخال رقم الموبايل.',
+    ERR_INVALID_PHONE: 'يرجى إدخال رقم موبايل صحيح.',
+    ERR_WRONG_PHONE_FOR_EMAIL: 'هذا البريد الإلكتروني مسجل برقم موبايل مختلف.',
+    ERR_EMAIL_REGISTERED_OTHER_METHOD:
+      'هذا البريد الإلكتروني مسجل سابقًا بطريقة مختلفة. استخدم زر Google أعلاه أو جرب بريدًا آخر.',
+    ERR_TOO_MANY_REQUESTS: 'تم إرسال طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
     ERR_VERIFY_EMAIL: 'يرجى تأكيد بريدك الإلكتروني من الرابط المرسل قبل تسجيل الدخول.',
     ERR_VIDEO_STORAGE_UNAVAILABLE:
       'رفع الفيديو المباشر يحتاج تفعيل Firebase Storage. الصق رابط فيديو https:// بدلًا من ذلك.',
     ERR_IMAGE_TOO_LARGE: 'حجم الصورة كبير جدًا. اختر صورة أصغر.',
     ERR_INVALID_IMAGE: 'تعذر قراءة ملف الصورة.',
     ERR_CALL_NOT_FOUND: 'لا توجد مكالمة نشطة مطابقة لهذا الرابط.',
+    ERR_AUDIO_TOO_LONG: 'التسجيل الصوتي طويل جدًا. اجعل مدته أقل من 25 ثانية.',
+    ERR_MIC_UNAVAILABLE: 'تم رفض إذن الميكروفون أو غير متاح على هذا الجهاز.',
     ERR_GENERIC: 'حدث خطأ ما. يرجى المحاولة مرة أخرى.',
   },
 };

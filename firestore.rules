@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     function isOwner(uid) {
@@ -63,10 +63,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOptionalPhone(phone) {
+      return phone is string && phone.size() <= 32 && (phone == '' || phone.matches('^[+0-9][0-9\\s\\-()]{5,24}$'));
+    }
+
     function isValidPrivateUser(data) {
       return data.keys().hasAll(['email', 'followingIds', 'savedPostIds', 'joinedGroupIds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'followingIds', 'savedPostIds', 'joinedGroupIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'phone', 'followingIds', 'savedPostIds', 'joinedGroupIds', 'createdAt', 'updatedAt'])
         && data.email is string && data.email.size() <= 254
+        && (!('phone' in data) || isValidOptionalPhone(data.phone))
         && isValidStringList(data.followingIds, 500)
         && isValidStringList(data.savedPostIds, 500)
         && isValidStringList(data.joinedGroupIds, 100)
@@ -78,10 +83,12 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'kind', 'dataUrl', 'createdAt'])
         && data.keys().hasOnly(['ownerId', 'kind', 'dataUrl', 'createdAt'])
         && data.ownerId == request.auth.uid
-        && data.kind == 'image'
         && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 480000
-        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.+')
-        && data.createdAt is timestamp;
+        && data.createdAt is timestamp
+        && (
+          (data.kind == 'image' && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.+'))
+          || (data.kind == 'audio' && data.dataUrl.matches('^data:audio/(webm|mp4|mpeg|ogg|wav|x-m4a|aac)(;[^,]+)?;base64,.+'))
+        );
     }
 
     function isValidPost(data) {
@@ -91,7 +98,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'authorId', 'authorName', 'authorAvatarColor', 'authorAvatarUrl',
-          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'visibility', 'createdAt', 'updatedAt'
+          'text', 'category', 'hashtags', 'mediaKind', 'mediaId', 'mediaUrl', 'visibility', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
         && data.authorId == request.auth.uid
@@ -99,6 +106,8 @@ service cloud.firestore {
         && isValidHex(data.authorAvatarColor)
         && isValidAvatarUrl(data.authorAvatarUrl)
         && data.text is string && data.text.size() <= 3000
+        && (!('category' in data) || data.category in ['', 'pyramids', 'luxor', 'excavations', 'museums', 'quick_fact', 'conservation'])
+        && (!('hashtags' in data) || isValidStringList(data.hashtags, 15))
         && data.mediaKind in ['', 'image', 'video']
         && data.mediaId is string && data.mediaId.size() <= 128
         && isValidOptionalMediaUrl(data.mediaUrl)
@@ -168,62 +177,143 @@ service cloud.firestore {
 
     function isValidGroup(data) {
       return data.keys().hasAll([
-          'name', 'inviteCode', 'inviteLink', 'avatarColor', 'avatarUrl', 'createdBy', 'createdAt'
+          'name', 'description', 'avatarColor', 'avatarUrl',
+          'onlyAdminsCanSend', 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender',
+          'memberCount', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'name', 'inviteCode', 'inviteLink', 'avatarColor', 'avatarUrl', 'createdBy', 'createdAt'
+          'name', 'description', 'avatarColor', 'avatarUrl',
+          'onlyAdminsCanSend', 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender',
+          'memberCount', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32
-        && data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.inviteLink is string && data.inviteLink.size() >= 1 && data.inviteLink.size() <= 512
+        && data.description is string && data.description.size() <= 300
         && isValidHex(data.avatarColor)
         && isValidAvatarUrl(data.avatarUrl)
-        && data.createdBy == request.auth.uid
-        && data.createdAt is timestamp;
-    }
-
-    function isValidGroupInvite(data, inviteCode) {
-      return data.keys().hasAll(['groupId', 'groupName', 'avatarColor', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['groupId', 'groupName', 'avatarColor', 'createdBy', 'createdAt'])
-        && isValidId(inviteCode)
-        && isValidId(data.groupId)
-        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 80
-        && isValidHex(data.avatarColor)
-        && data.createdBy == request.auth.uid
-        && data.createdAt is timestamp;
+        && data.onlyAdminsCanSend is bool
+        && data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128
+        && data.pinnedMessageText is string && data.pinnedMessageText.size() <= 300
+        && data.pinnedMessageSender is string && data.pinnedMessageSender.size() <= 80
+        && data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 100000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidGroupMember(data, uid) {
-      return data.keys().hasAll(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'inviteCode', 'joinedAt'])
-        && data.keys().hasOnly(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'inviteCode', 'joinedAt'])
+      return data.keys().hasAll(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'role', 'joinedAt'])
+        && data.userId == uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidHex(data.avatarColor)
+        && isValidAvatarUrl(data.avatarUrl)
+        && data.role in ['admin', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGroupJoinRequest(data, uid) {
+      return data.keys().hasAll(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'note', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'avatarColor', 'avatarUrl', 'note', 'createdAt'])
         && data.userId == uid
         && data.userId == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && isValidHex(data.avatarColor)
         && isValidAvatarUrl(data.avatarUrl)
-        && data.inviteCode is string && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 32
-        && data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.joinedAt is timestamp;
+        && data.note is string && data.note.size() <= 200
+        && data.createdAt is timestamp;
     }
 
     function isValidGroupMessage(data) {
       return data.keys().hasAll([
           'senderId', 'senderName', 'senderAvatarColor', 'senderAvatarUrl',
-          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'createdAt'
+          'text', 'mediaKind', 'mediaId', 'mediaUrl',
+          'replyToId', 'replyToSender', 'replyToText', 'edited', 'reactions', 'createdAt'
         ])
         && data.keys().hasOnly([
           'senderId', 'senderName', 'senderAvatarColor', 'senderAvatarUrl',
-          'text', 'mediaKind', 'mediaId', 'mediaUrl', 'createdAt'
+          'text', 'mediaKind', 'mediaId', 'mediaUrl',
+          'audioDurationSec', 'pollQuestion', 'pollOptions', 'pollVotes',
+          'replyToId', 'replyToSender', 'replyToText', 'edited', 'reactions', 'createdAt'
         ])
-        && data.senderId == request.auth.uid
+        && data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
         && isValidHex(data.senderAvatarColor)
         && isValidAvatarUrl(data.senderAvatarUrl)
         && data.text is string && data.text.size() <= 2000
-        && data.mediaKind in ['', 'image', 'video']
+        && data.mediaKind in ['', 'image', 'video', 'audio']
         && data.mediaId is string && data.mediaId.size() <= 128
         && isValidOptionalMediaUrl(data.mediaUrl)
+        && (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 300))
+        && (!('pollQuestion' in data) || (data.pollQuestion is string && data.pollQuestion.size() <= 200))
+        && (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() <= 6))
+        && (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.size() <= 200))
+        && data.replyToId is string && data.replyToId.size() <= 128
+        && data.replyToSender is string && data.replyToSender.size() <= 80
+        && data.replyToText is string && data.replyToText.size() <= 240
+        && data.edited is bool
+        && data.reactions is map && data.reactions.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'type', 'actorId', 'actorName', 'actorAvatarColor', 'actorAvatarUrl',
+          'postId', 'text', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'actorId', 'actorName', 'actorAvatarColor', 'actorAvatarUrl',
+          'postId', 'text', 'read', 'createdAt'
+        ])
+        && data.type in ['like', 'comment', 'follow', 'join_request', 'join_approved']
+        && data.actorId == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && isValidHex(data.actorAvatarColor)
+        && isValidAvatarUrl(data.actorAvatarUrl)
+        && data.postId is string && data.postId.size() <= 128
+        && data.text is string && data.text.size() <= 240
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunityEvent(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'location', 'eventDate', 'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'location', 'eventDate', 'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 800
+        && data.location is string && data.location.size() <= 160
+        && data.eventDate is string && data.eventDate.size() >= 1 && data.eventDate.size() <= 64
+        && data.createdBy == request.auth.uid
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuizQuestion(data) {
+      return data.keys().hasAll([
+          'question', 'options', 'correctIndex', 'explanation', 'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'question', 'options', 'correctIndex', 'explanation', 'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 300
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 4
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex < data.options.size()
+        && data.explanation is string && data.explanation.size() <= 400
+        && data.createdBy == request.auth.uid
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuizAnswer(data, uid) {
+      return data.keys().hasAll(['userId', 'selectedIndex', 'isCorrect', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'selectedIndex', 'isCorrect', 'createdAt'])
+        && data.userId == uid
+        && data.userId == request.auth.uid
+        && data.selectedIndex is int && data.selectedIndex >= 0 && data.selectedIndex <= 3
+        && data.isCorrect is bool
         && data.createdAt is timestamp;
     }
 
@@ -275,6 +365,17 @@ service cloud.firestore {
       return isSignedIn() && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
     }
 
+    function isGroupAdmin(groupId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function canSendInGroup(groupId) {
+      return isGroupAdmin(groupId)
+        || (isGroupMember(groupId) && get(/databases/$(database)/documents/groups/$(groupId)).data.onlyAdminsCanSend == false);
+    }
+
     function isCallParticipant(callCode) {
       return isSignedIn() && exists(/databases/$(database)/documents/calls/$(callCode)/participants/$(request.auth.uid));
     }
@@ -307,8 +408,21 @@ service cloud.firestore {
         && isValidPrivateUser(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['followingIds', 'savedPostIds', 'joinedGroupIds', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'followingIds', 'savedPostIds', 'joinedGroupIds', 'updatedAt']);
       allow delete: if false;
+
+      match /notifications/{notifId} {
+        allow get: if isOwner(uid) && isValidId(notifId);
+        allow list: if isOwner(uid);
+        allow create: if isVerified() && isValidId(uid) && isValidId(notifId)
+          && isValidNotification(incoming())
+          && incoming().read == false
+          && incoming().createdAt == request.time;
+        allow update: if isVerified() && isOwner(uid) && isValidId(notifId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          && incoming().read == true;
+        allow delete: if isVerified() && isOwner(uid) && isValidId(notifId);
+      }
     }
 
     // 3. Immutable uploaded image media (separate from frequently updated docs)
@@ -386,53 +500,129 @@ service cloud.firestore {
       }
     }
 
-    // 6. Chat groups (access gated by /members subcollection)
+    // 6. Official Smart Kemet community group (admin-approved join requests, WhatsApp-style chat)
     match /groups/{groupId} {
       allow get: if isSignedIn() && isValidId(groupId);
       allow list: if false;
-      allow create: if isVerified() && isValidId(groupId)
+      allow create: if isVerified() && groupId == 'smart_kemet'
         && isValidGroup(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().memberCount == 1
         && incoming().createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/groupInvites/$(incoming().inviteCode))
+        && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
-      allow update: if false;
-      allow delete: if isVerified() && isValidId(groupId) && existing().createdBy == request.auth.uid;
+      allow update: if isVerified() && isValidId(groupId) && isGroupAdmin(groupId)
+        && isValidGroup(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'avatarColor', 'avatarUrl',
+          'onlyAdminsCanSend', 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender',
+          'memberCount', 'updatedAt'
+        ]);
+      allow delete: if false;
 
       match /members/{uid} {
         allow get: if isSignedIn() && isValidId(groupId) && isValidId(uid) && (isOwner(uid) || isGroupMember(groupId));
         allow list: if isGroupMember(groupId);
-        allow create: if isVerified() && isValidId(groupId) && isValidId(uid) && isOwner(uid)
+        allow create: if isVerified() && isValidId(groupId) && isValidId(uid)
           && isValidGroupMember(incoming(), uid)
           && incoming().joinedAt == request.time
-          && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.inviteCode == incoming().inviteCode;
+          && (
+            (isOwner(uid) && incoming().role == 'admin' && groupId == 'smart_kemet' && !exists(/databases/$(database)/documents/groups/$(groupId)))
+            || (isGroupAdmin(groupId) && incoming().role == 'member' && exists(/databases/$(database)/documents/groups/$(groupId)/joinRequests/$(uid)))
+          );
+        allow update: if isVerified() && isValidId(groupId) && isValidId(uid) && isGroupAdmin(groupId)
+          && isValidGroupMember(incoming(), uid)
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+        allow delete: if isVerified() && isValidId(groupId) && isValidId(uid) && (isOwner(uid) || isGroupAdmin(groupId));
+      }
+
+      match /joinRequests/{uid} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(uid) && (isOwner(uid) || isGroupAdmin(groupId));
+        allow list: if isGroupAdmin(groupId);
+        allow create: if isVerified() && isValidId(groupId) && isValidId(uid) && isOwner(uid)
+          && !isGroupMember(groupId)
+          && isValidGroupJoinRequest(incoming(), uid)
+          && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isVerified() && isValidId(groupId) && isValidId(uid) && isOwner(uid);
+        allow delete: if isVerified() && isValidId(groupId) && isValidId(uid) && (isOwner(uid) || isGroupAdmin(groupId));
       }
 
       match /messages/{messageId} {
         allow get: if isValidId(groupId) && isValidId(messageId) && isGroupMember(groupId);
         allow list: if isGroupMember(groupId);
         allow create: if isVerified() && isValidId(groupId) && isValidId(messageId)
+          && canSendInGroup(groupId)
           && isValidGroupMessage(incoming())
-          && incoming().createdAt == request.time
-          && isGroupMember(groupId);
-        allow update: if false;
+          && incoming().senderId == request.auth.uid
+          && incoming().edited == false
+          && incoming().reactions.size() == 0
+          && incoming().createdAt == request.time;
+        allow update: if isVerified() && isValidId(groupId) && isValidId(messageId)
+          && isGroupMember(groupId)
+          && isValidGroupMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+              && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]))
+            || (incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes'])
+              && incoming().pollVotes.diff(existing().pollVotes).affectedKeys().hasOnly([request.auth.uid]))
+            || (existing().senderId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited'])
+              && incoming().edited == true)
+          );
         allow delete: if isVerified() && isValidId(groupId) && isValidId(messageId)
-          && existing().senderId == request.auth.uid
+          && (existing().senderId == request.auth.uid || isGroupAdmin(groupId))
           && isGroupMember(groupId);
       }
     }
 
-    // 7. Invite code -> Group lookup (get-only, never list)
-    match /groupInvites/{inviteCode} {
-      allow get: if isSignedIn() && isValidId(inviteCode);
-      allow list: if false;
-      allow create: if isVerified() && isValidId(inviteCode)
-        && isValidGroupInvite(incoming(), inviteCode)
-        && incoming().createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/groups/$(incoming().groupId));
+    // 7. Community Events (field trips, lectures, workshops) with live RSVPs
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(eventId)
+        && isValidCommunityEvent(incoming())
+        && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isVerified() && isValidId(inviteCode) && existing().createdBy == request.auth.uid;
+      allow delete: if isVerified() && isValidId(eventId) && existing().createdBy == request.auth.uid;
+
+      match /rsvps/{uid} {
+        allow get: if isSignedIn() && isValidId(eventId) && isValidId(uid);
+        allow list: if isSignedIn();
+        allow create: if isVerified() && isValidId(eventId) && isValidId(uid) && isOwner(uid)
+          && incoming().keys().hasOnly(['userId', 'createdAt'])
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(eventId) && isValidId(uid) && isOwner(uid);
+      }
+    }
+
+    // 8. Weekly Archaeological Quiz questions and member answers
+    match /quizzes/{quizId} {
+      allow get: if isSignedIn() && isValidId(quizId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(quizId)
+        && isValidQuizQuestion(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(quizId) && existing().createdBy == request.auth.uid;
+
+      match /answers/{uid} {
+        allow get: if isSignedIn() && isValidId(quizId) && isValidId(uid);
+        allow list: if isSignedIn();
+        allow create: if isVerified() && isValidId(quizId) && isValidId(uid) && isOwner(uid)
+          && isValidQuizAnswer(incoming(), uid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(quizId) && isValidId(uid) && isOwner(uid);
+      }
     }
 
     // 8. Live video meeting rooms (get-only by exact unique call code)

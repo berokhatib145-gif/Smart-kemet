@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { MediaAsset } from './MediaAsset';
-import type { Language, Post, UserAccount } from '../services/types';
+import { POST_CATEGORIES, type Language, type Post, type UserAccount } from '../services/types';
 import { TRANSLATIONS, formatRelativeTime } from '../i18n/translations';
 
 interface PostCardProps {
@@ -28,6 +28,28 @@ interface PostCardProps {
   onUpdateText: (postId: string, text: string) => Promise<void>;
   onDelete: (postId: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenMember?: (userId: string) => void;
+  onHashtagClick?: (tag: string) => void;
+}
+
+function renderRichText(text: string, onHashtagClick?: (tag: string) => void) {
+  const parts = text.split(/(#[\p{L}\p{N}_]+)/gu);
+  return parts.map((part, idx) => {
+    if (part.startsWith('#') && part.length > 1) {
+      const clean = part.slice(1).toLowerCase();
+      return (
+        <button
+          key={`${idx}-${part}`}
+          type="button"
+          onClick={() => onHashtagClick?.(clean)}
+          className="text-[#E6B84D] hover:underline font-medium cursor-pointer"
+        >
+          {part}
+        </button>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 /**
@@ -48,6 +70,8 @@ export const PostCard: React.FC<PostCardProps> = ({
   onUpdateText,
   onDelete,
   onShare,
+  onOpenMember,
+  onHashtagClick,
 }) => {
   const t = TRANSLATIONS[language];
   const [menuOpen, setMenuOpen] = useState(false);
@@ -82,12 +106,23 @@ export const PostCard: React.FC<PostCardProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <Avatar name={author.name} avatar={author.avatar} size="md" />
+          <button
+            type="button"
+            onClick={() => onOpenMember?.(author.id)}
+            className="shrink-0 cursor-pointer hover:opacity-90 transition-opacity rounded-full"
+            aria-label={`View ${author.name}'s profile`}
+          >
+            <Avatar name={author.name} avatar={author.avatar} size="md" />
+          </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h3 className="font-display font-semibold text-[15px] text-[#F5F2EF] truncate">
+              <button
+                type="button"
+                onClick={() => onOpenMember?.(author.id)}
+                className="font-display font-semibold text-[15px] text-[#F5F2EF] truncate hover:underline cursor-pointer"
+              >
                 {author.name}
-              </h3>
+              </button>
               {!isOwnPost && (
                 <>
                   <span aria-hidden="true" className="text-[#F5F2EF]/35">
@@ -107,9 +142,16 @@ export const PostCard: React.FC<PostCardProps> = ({
                 </>
               )}
             </div>
-            <p className="text-xs text-[#F5F2EF]/58 tabular-nums">
-              {formatRelativeTime(post.createdAt, t)}
-            </p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="text-xs text-[#F5F2EF]/58 tabular-nums">
+                {formatRelativeTime(post.createdAt, t)}
+              </p>
+              {post.category && (
+                <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#E6B84D]/18 text-[#E6B84D]">
+                  {POST_CATEGORIES.find((c) => c.id === post.category)?.label || post.category}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -201,7 +243,7 @@ export const PostCard: React.FC<PostCardProps> = ({
       ) : (
         post.text && (
           <p className="mt-3.5 text-[15px] leading-relaxed text-[#F5F2EF]/95 whitespace-pre-wrap break-words">
-            {post.text}
+            {renderRichText(post.text, onHashtagClick)}
           </p>
         )
       )}
@@ -284,12 +326,23 @@ export const PostCard: React.FC<PostCardProps> = ({
                 if (!cmtAuthor) return null;
                 return (
                   <div key={cmt.id} className="flex items-start gap-2.5">
-                    <Avatar name={cmtAuthor.name} avatar={cmtAuthor.avatar} size="xs" />
+                    <button
+                      type="button"
+                      onClick={() => onOpenMember?.(cmtAuthor.id)}
+                      className="shrink-0 cursor-pointer"
+                      aria-label={`View ${cmtAuthor.name}'s profile`}
+                    >
+                      <Avatar name={cmtAuthor.name} avatar={cmtAuthor.avatar} size="xs" />
+                    </button>
                     <div className="flex-1 min-w-0 rounded-2xl bg-[#080036]/70 px-3 py-2">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-[#F5F2EF]">
+                        <button
+                          type="button"
+                          onClick={() => onOpenMember?.(cmtAuthor.id)}
+                          className="text-xs font-semibold text-[#F5F2EF] hover:underline cursor-pointer"
+                        >
                           {cmtAuthor.name}
-                        </span>
+                        </button>
                         <span className="text-[10px] text-[#F5F2EF]/50 tabular-nums">
                           {formatRelativeTime(cmt.createdAt, t)}
                         </span>

@@ -133,6 +133,40 @@ export async function uploadCloudMedia(
   }
 }
 
+export async function uploadCloudAudio(blob: Blob): Promise<UploadedCloudMedia> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('ERR_NOT_AUTHENTICATED');
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('ERR_GENERIC'));
+    };
+    reader.onerror = () => reject(new Error('ERR_GENERIC'));
+    reader.readAsDataURL(blob);
+  });
+
+  if (dataUrl.length > 470000) {
+    throw new Error('ERR_AUDIO_TOO_LONG');
+  }
+
+  const mediaId = makeMediaId('cloud_voice');
+  const path = `media/${mediaId}`;
+  try {
+    await setDoc(doc(db, 'media', mediaId), {
+      ownerId: uid,
+      kind: 'audio',
+      dataUrl,
+      createdAt: serverTimestamp(),
+    });
+    mediaUrlCache.set(mediaId, dataUrl);
+    return { mediaId, mediaUrl: null };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
 export async function resolveCloudMediaUrl(mediaId?: string | null): Promise<string | null> {
   if (!mediaId) return null;
   const cached = mediaUrlCache.get(mediaId);

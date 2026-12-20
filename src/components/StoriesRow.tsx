@@ -47,7 +47,7 @@ export const StoriesRow: React.FC<StoriesRowProps> = ({
   const [storyText, setStoryText] = useState('');
   const [bgColor, setBgColor] = useState('#14008F');
   const [draftMedia, setDraftMedia] = useState<{
-    kind: MediaKind;
+    kind: 'image' | 'video';
     file: File;
     previewUrl: string;
   } | null>(null);

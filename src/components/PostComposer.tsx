@@ -3,7 +3,13 @@ import { Camera, Clapperboard, Link2, Send, X } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { uploadCloudMedia } from '../services/cloudMedia';
 import { isValidMediaUrl } from '../services/mediaStore';
-import type { Language, MediaKind, UserAccount } from '../services/types';
+import {
+  POST_CATEGORIES,
+  type Language,
+  type MediaKind,
+  type PostCategory,
+  type UserAccount,
+} from '../services/types';
 import { TRANSLATIONS } from '../i18n/translations';
 
 interface PostComposerProps {
@@ -12,6 +18,7 @@ interface PostComposerProps {
   layoutGuideEnabled?: boolean;
   onPublish: (input: {
     text: string;
+    category?: PostCategory | '';
     mediaKind?: MediaKind;
     mediaId?: string | null;
     mediaUrl?: string | null;
@@ -21,6 +28,7 @@ interface PostComposerProps {
 /**
  * Exact composer bar matching PDF Pages 6 & 8:
  * [Video/Reel] [Camera/Photo] [Share your thoughts pill input] [Circular user avatar]
+ * with optional archaeological category chips underneath.
  */
 export const PostComposer: React.FC<PostComposerProps> = ({
   language,
@@ -30,14 +38,15 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 }) => {
   const t = TRANSLATIONS[language];
   const [text, setText] = useState('');
+  const [category, setCategory] = useState<PostCategory | ''>('');
   const [draftFile, setDraftFile] = useState<{
-    kind: MediaKind;
+    kind: 'image' | 'video';
     file: File;
     previewUrl: string;
   } | null>(null);
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [urlInput, setUrlInput] = useState('');
-  const [urlKind, setUrlKind] = useState<MediaKind>('image');
+  const [urlKind, setUrlKind] = useState<'image' | 'video'>('image');
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
 
@@ -49,7 +58,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
     setDraftFile(null);
   };
 
-  const handleFileSelected = (kind: MediaKind) => (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelected = (kind: 'image' | 'video') => (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -96,8 +105,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         mediaId = uploaded.mediaId;
         mediaUrl = uploaded.mediaUrl;
       }
-      await onPublish({ text, mediaKind, mediaId, mediaUrl });
+      await onPublish({ text, category, mediaKind, mediaId, mediaUrl });
       setText('');
+      setCategory('');
       clearDraftMedia();
       setUrlInput('');
       setShowUrlInput(false);
@@ -177,6 +187,29 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           <Avatar name={user.name} avatar={user.avatar} size="md" />
         )}
       </div>
+
+      {/* Optional category chips shown while composing */}
+      {(canSubmit || category) && (
+        <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 px-1">
+          {POST_CATEGORIES.map((cat) => {
+            const active = category === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setCategory(active ? '' : cat.id)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#E6B84D] text-[#0D0052] font-semibold'
+                    : 'bg-[#0A0042]/80 text-[#F5F2EF]/75 hover:text-white'
+                }`}
+              >
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Hidden real file inputs */}
       <input

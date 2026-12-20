@@ -1,6 +1,5 @@
 import {
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -12,9 +11,11 @@ import {
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -32,15 +33,35 @@ import type {
   AvatarConfig,
   ChatGroup,
   ChatMessage,
+  CommunityEvent,
+  GroupJoinRequest,
+  GroupMember,
+  GroupRole,
   MediaKind,
+  NotificationItem,
+  NotificationType,
   Post,
+  PostCategory,
   PostComment,
+  QuizQuestion,
   Story,
   UserAccount,
   VideoCallRoom,
 } from './types';
 
 export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+export const OFFICIAL_GROUP_ID = 'smart_kemet';
+
+export function extractHashtags(text: string): string[] {
+  const matches = text.match(/#[\p{L}\p{N}_]+/gu) || [];
+  const unique = new Set<string>();
+  for (const raw of matches) {
+    const clean = raw.slice(1).toLowerCase().slice(0, 40);
+    if (clean) unique.add(clean);
+    if (unique.size >= 15) break;
+  }
+  return Array.from(unique);
+}
 
 function makeCode(length = 8): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -126,63 +147,74 @@ export async function signInWithGoogleCloud(): Promise<FirebaseUser> {
   return user;
 }
 
-export async function signUpWithEmailCloud(
-  name: string,
-  email: string,
-  password: string,
-  avatar: AvatarConfig,
-): Promise<FirebaseUser> {
-  const cleanName = name.trim();
-  const cleanEmail = email.trim().toLowerCase();
-  if (!cleanName) throw new Error('ERR_NAME_REQUIRED');
-  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error('ERR_INVALID_EMAIL');
-  }
-  if (password.length < 6) throw new Error('ERR_PASSWORD_LENGTH');
+const PHONE_REGEX = /^[+0-9][0-9\s\-()]{5,24}$/;
 
-  try {
-    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-    await updateFirebaseProfile(cred.user, { displayName: cleanName });
-    try {
-      await sendEmailVerification(cred.user);
-    } catch {
-      // Optional best-effort email verification
-    }
-    if (cred.user.emailVerified) {
-      await ensureUserDocuments(cred.user, cleanName, avatar);
-    }
-    return cred.user;
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/operation-not-allowed') throw new Error('ERR_EMAIL_AUTH_DISABLED');
-    if (code === 'auth/email-already-in-use') throw new Error('ERR_EMAIL_EXISTS');
-    if (code === 'auth/weak-password') throw new Error('ERR_PASSWORD_LENGTH');
-    if (code === 'auth/invalid-email') throw new Error('ERR_INVALID_EMAIL');
-    throw new Error('ERR_GENERIC');
-  }
+function normalizePhone(raw?: string): string {
+  return (raw || '').trim().slice(0, 32);
 }
 
-export async function signInWithEmailCloud(email: string, password: string): Promise<FirebaseUser> {
-  const cleanEmail = email.trim().toLowerCase();
+function mapPasswordAuthError(err: unknown): Error {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/operation-not-allowed') return new Error('ERR_EMAIL_AUTH_DISABLED');
+  if (code === 'auth/invalid-email') return new Error('ERR_INVALID_EMAIL');
+  if (code === 'auth/weak-password') return new Error('ERR_PASSWORD_LENGTH');
+  if (code === 'auth/email-already-in-use') return new Error('ERR_EMAIL_EXISTS');
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return new Error('ERR_INVALID_CREDENTIALS');
+  }
+  if (code === 'auth/too-many-requests') return new Error('ERR_TOO_MANY_REQUESTS');
+  if (code === 'auth/network-request-failed') return new Error('ERR_NETWORK');
+  if (code) return new Error(`ERR_FIREBASE:${code}`);
+  return new Error('ERR_GENERIC');
+}
+
+export async function signInOrUpWithPasswordCloud(input: {
+  mode: 'signin' | 'signup';
+  name?: string;
+  email: string;
+  password: string;
+  avatar?: AvatarConfig;
+}): Promise<FirebaseUser> {
+  const cleanName = (input.name || '').trim().slice(0, 80);
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanPassword = input.password;
+
+  if (input.mode === 'signup' && !cleanName) throw new Error('ERR_NAME_REQUIRED');
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('ERR_INVALID_EMAIL');
   }
-  if (!password) throw new Error('ERR_PASSWORD_REQUIRED');
-
-  try {
-    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-    if (cred.user.emailVerified) {
-      await ensureUserDocuments(cred.user);
-    }
-    return cred.user;
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/operation-not-allowed') throw new Error('ERR_EMAIL_AUTH_DISABLED');
-    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      throw new Error('ERR_INVALID_CREDENTIALS');
-    }
-    throw new Error('ERR_GENERIC');
+  if (!cleanPassword) throw new Error('ERR_PASSWORD_REQUIRED');
+  if (input.mode === 'signup' && cleanPassword.length < 6) {
+    throw new Error('ERR_PASSWORD_LENGTH');
   }
+
+  let user: FirebaseUser;
+  try {
+    if (input.mode === 'signup') {
+      const res = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPassword);
+      user = res.user;
+    } else {
+      const res = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
+      user = res.user;
+    }
+  } catch (err) {
+    throw mapPasswordAuthError(err);
+  }
+
+  const finalName = cleanName || user.displayName || cleanEmail.split('@')[0] || 'Member';
+  if (finalName && !user.displayName) {
+    try {
+      await updateFirebaseProfile(user, { displayName: finalName });
+    } catch {
+      // Non-fatal profile sync
+    }
+  }
+  await ensureUserDocuments(user, finalName, input.avatar);
+  return user;
 }
 
 export async function signOutCloud(): Promise<void> {
@@ -195,6 +227,7 @@ export async function ensureUserDocuments(
   fbUser: FirebaseUser,
   overrideName?: string,
   overrideAvatar?: AvatarConfig,
+  overridePhone?: string,
 ): Promise<UserAccount> {
   const uid = fbUser.uid;
   const publicRef = doc(db, 'publicUsers', uid);
@@ -208,8 +241,10 @@ export async function ensureUserDocuments(
   const fallbackName = (overrideName || fbUser.displayName || fbUser.email?.split('@')[0] || 'Member').trim().slice(0, 80);
   const fallbackAvatarColor = sanitizeHex(overrideAvatar?.color || '#F5F2EF');
   const fallbackAvatarUrl = (overrideAvatar?.imageUrl || fbUser.photoURL || '').slice(0, 500000);
+  const cleanPhone = normalizePhone(overridePhone);
+  const validPhone = cleanPhone && PHONE_REGEX.test(cleanPhone) ? cleanPhone : '';
 
-  if (!pubSnap.exists() && fbUser.emailVerified) {
+  if (!pubSnap.exists()) {
     try {
       await setDoc(publicRef, {
         displayName: fallbackName,
@@ -222,12 +257,25 @@ export async function ensureUserDocuments(
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `publicUsers/${uid}`);
     }
+  } else if (overrideName && overrideName.trim()) {
+    const existingName = (pubSnap.data()?.displayName as string) || '';
+    if (!existingName || existingName === 'Member') {
+      try {
+        await updateDoc(publicRef, {
+          displayName: overrideName.trim().slice(0, 80),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal
+      }
+    }
   }
 
-  if (!privSnap.exists() && fbUser.emailVerified) {
+  if (!privSnap.exists()) {
     try {
       await setDoc(privateRef, {
         email: (fbUser.email || '').slice(0, 254),
+        phone: validPhone,
         followingIds: [],
         savedPostIds: [],
         joinedGroupIds: [],
@@ -236,6 +284,18 @@ export async function ensureUserDocuments(
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `privateUsers/${uid}`);
+    }
+  } else if (validPhone) {
+    const existingPhone = (privSnap.data()?.phone as string) || '';
+    if (existingPhone !== validPhone) {
+      try {
+        await updateDoc(privateRef, {
+          phone: validPhone,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `privateUsers/${uid}`);
+      }
     }
   }
 
@@ -246,6 +306,7 @@ export async function ensureUserDocuments(
     id: uid,
     name: (pubData?.displayName as string) || fallbackName,
     email: (privData?.email as string) || fbUser.email || '',
+    phone: validPhone || ((privData?.phone as string) || undefined),
     avatar: {
       color: sanitizeHex((pubData?.avatarColor as string) || fallbackAvatarColor),
       imageUrl: ((pubData?.avatarUrl as string) || fallbackAvatarUrl) || null,
@@ -259,7 +320,12 @@ export async function ensureUserDocuments(
 
 export function subscribeUserPrivateState(
   uid: string,
-  onChange: (data: { followingIds: string[]; savedPostIds: string[]; joinedGroupIds: string[] }) => void,
+  onChange: (data: {
+    phone?: string;
+    followingIds: string[];
+    savedPostIds: string[];
+    joinedGroupIds: string[];
+  }) => void,
 ): Unsubscribe {
   return onSnapshot(
     doc(db, 'privateUsers', uid),
@@ -267,6 +333,7 @@ export function subscribeUserPrivateState(
       if (!snap.exists()) return;
       const d = snap.data();
       onChange({
+        phone: typeof d.phone === 'string' && d.phone ? d.phone : undefined,
         followingIds: Array.isArray(d.followingIds) ? d.followingIds : [],
         savedPostIds: Array.isArray(d.savedPostIds) ? d.savedPostIds : [],
         joinedGroupIds: Array.isArray(d.joinedGroupIds) ? d.joinedGroupIds : [],
@@ -361,6 +428,8 @@ export function subscribePublicPosts(
           id: docSnap.id,
           authorId: d.authorId as string,
           text: (d.text as string) || '',
+          category: (d.category as PostCategory | '') || '',
+          hashtags: Array.isArray(d.hashtags) ? d.hashtags.filter((h): h is string => typeof h === 'string') : [],
           mediaKind,
           mediaId: (d.mediaId as string) || null,
           mediaUrl: (d.mediaUrl as string) || null,
@@ -438,16 +507,25 @@ export function subscribePostInteractions(
 
 export async function createPostCloud(
   user: UserAccount,
-  input: { text: string; mediaKind?: MediaKind; mediaId?: string | null; mediaUrl?: string | null },
+  input: {
+    text: string;
+    category?: PostCategory | '';
+    mediaKind?: MediaKind;
+    mediaId?: string | null;
+    mediaUrl?: string | null;
+  },
 ): Promise<string> {
   const postId = makeDocId('pst');
+  const cleanText = input.text.trim().slice(0, 3000);
   try {
     await setDoc(doc(db, 'posts', postId), {
       authorId: user.id,
       authorName: user.name.slice(0, 80),
       authorAvatarColor: sanitizeHex(user.avatar.color),
       authorAvatarUrl: (user.avatar.imageUrl || '').slice(0, 500000),
-      text: input.text.trim().slice(0, 3000),
+      text: cleanText,
+      category: input.category || '',
+      hashtags: extractHashtags(cleanText),
       mediaKind: input.mediaKind || '',
       mediaId: input.mediaId || '',
       mediaUrl: (input.mediaUrl || '').slice(0, 2048),
@@ -462,9 +540,10 @@ export async function createPostCloud(
 }
 
 export async function updatePostTextCloud(postId: string, text: string): Promise<void> {
+  const cleanText = text.trim().slice(0, 3000);
   try {
     await updateDoc(doc(db, 'posts', postId), {
-      text: text.trim().slice(0, 3000),
+      text: cleanText,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -635,191 +714,349 @@ export async function deleteStoryCloud(storyId: string): Promise<void> {
   }
 }
 
-// ---------- Worldwide Groups & Unique Deep Links ----------
+// ---------- Official Smart Kemet Group (Admin-approved, WhatsApp-style) ----------
 
-export async function loadGroupsByIds(groupIds: string[]): Promise<ChatGroup[]> {
-  if (groupIds.length === 0) return [];
-  const results: ChatGroup[] = [];
-  await Promise.all(
-    groupIds.slice(0, 50).map(async (gid) => {
-      try {
-        const snap = await getDoc(doc(db, 'groups', gid));
-        if (!snap.exists()) return;
-        const d = snap.data();
-        const code = d.inviteCode as string;
-        results.push({
-          id: snap.id,
-          name: (d.name as string) || 'Group',
-          inviteCode: code,
-          inviteLink: buildInviteLink('group', code),
-          avatar: {
-            color: sanitizeHex(d.avatarColor as string),
-            imageUrl: (d.avatarUrl as string) || null,
-          },
-          memberIds: [],
-          createdBy: d.createdBy as string,
-          createdAt: timestampToIso(d.createdAt),
-        });
-      } catch {
-        // Ignore deleted/inaccessible group IDs
-      }
-    }),
-  );
-  results.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  return results;
+function mapGroupDoc(id: string, d: Record<string, unknown>): ChatGroup {
+  return {
+    id,
+    name: (d.name as string) || 'smart kemet',
+    description: (d.description as string) || '',
+    avatar: {
+      color: sanitizeHex(d.avatarColor as string),
+      imageUrl: (d.avatarUrl as string) || null,
+    },
+    memberIds: [],
+    adminIds: [],
+    memberCount: typeof d.memberCount === 'number' ? d.memberCount : 0,
+    onlyAdminsCanSend: Boolean(d.onlyAdminsCanSend),
+    pinnedMessageId: (d.pinnedMessageId as string) || null,
+    pinnedMessageText: (d.pinnedMessageText as string) || null,
+    pinnedMessageSender: (d.pinnedMessageSender as string) || null,
+    createdBy: (d.createdBy as string) || '',
+    createdAt: timestampToIso(d.createdAt),
+  };
 }
 
-export async function createGroupCloud(
-  user: UserAccount,
-  input: { name: string; inviteCode?: string; avatar: AvatarConfig },
-): Promise<ChatGroup> {
-  const cleanName = input.name.trim().slice(0, 80);
-  if (!cleanName) throw new Error('ERR_GROUP_NAME_REQUIRED');
+export function subscribeOfficialGroup(
+  onChange: (group: ChatGroup | null) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'groups', OFFICIAL_GROUP_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      onChange(mapGroupDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, `groups/${OFFICIAL_GROUP_ID}`);
+    },
+  );
+}
 
-  const groupId = makeDocId('grp');
-  const inviteCode = (input.inviteCode || makeCode(10)).replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
-  const safeCode = inviteCode.length >= 6 ? inviteCode : makeCode(10);
-  const inviteLink = buildInviteLink('group', safeCode);
-  const avatarColor = sanitizeHex(input.avatar.color);
-  const avatarUrl = (input.avatar.imageUrl || '').slice(0, 500000);
+export function subscribeMyGroupMembership(
+  uid: string,
+  onChange: (member: GroupMember | null) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'groups', OFFICIAL_GROUP_ID, 'members', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      const d = snap.data();
+      onChange({
+        id: snap.id,
+        userId: (d.userId as string) || snap.id,
+        name: (d.displayName as string) || 'Member',
+        avatar: {
+          color: sanitizeHex(d.avatarColor as string),
+          imageUrl: (d.avatarUrl as string) || null,
+        },
+        role: d.role === 'admin' ? 'admin' : 'member',
+        joinedAt: timestampToIso(d.joinedAt),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, `groups/${OFFICIAL_GROUP_ID}/members/${uid}`);
+    },
+  );
+}
 
+export function subscribeMyJoinRequest(
+  uid: string,
+  onChange: (req: GroupJoinRequest | null) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'groups', OFFICIAL_GROUP_ID, 'joinRequests', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      const d = snap.data();
+      onChange({
+        id: snap.id,
+        userId: (d.userId as string) || snap.id,
+        name: (d.displayName as string) || 'Member',
+        avatar: {
+          color: sanitizeHex(d.avatarColor as string),
+          imageUrl: (d.avatarUrl as string) || null,
+        },
+        note: (d.note as string) || '',
+        createdAt: timestampToIso(d.createdAt),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, `groups/${OFFICIAL_GROUP_ID}/joinRequests/${uid}`);
+    },
+  );
+}
+
+export async function initializeOfficialGroupCloud(user: UserAccount): Promise<ChatGroup> {
+  const groupRef = doc(db, 'groups', OFFICIAL_GROUP_ID);
+  const existingSnap = await getDoc(groupRef);
+  if (existingSnap.exists()) {
+    return mapGroupDoc(existingSnap.id, existingSnap.data() as Record<string, unknown>);
+  }
+
+  const description = 'Official Smart kemet community for raising archaeological awareness.';
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'groups', groupId), {
-      name: cleanName,
-      inviteCode: safeCode,
-      inviteLink,
-      avatarColor,
-      avatarUrl,
+    batch.set(groupRef, {
+      name: 'smart kemet',
+      description,
+      avatarColor: '#0E0059',
+      avatarUrl: '',
+      onlyAdminsCanSend: false,
+      pinnedMessageId: '',
+      pinnedMessageText: '',
+      pinnedMessageSender: '',
+      memberCount: 1,
       createdBy: user.id,
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'groupInvites', safeCode), {
-      groupId,
-      groupName: cleanName,
-      avatarColor,
-      createdBy: user.id,
-      createdAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'groups', groupId, 'members', user.id), {
+    batch.set(doc(db, 'groups', OFFICIAL_GROUP_ID, 'members', user.id), {
       userId: user.id,
       displayName: user.name.slice(0, 80),
       avatarColor: sanitizeHex(user.avatar.color),
       avatarUrl: (user.avatar.imageUrl || '').slice(0, 500000),
-      inviteCode: safeCode,
+      role: 'admin',
       joinedAt: serverTimestamp(),
-    });
-    batch.update(doc(db, 'privateUsers', user.id), {
-      joinedGroupIds: arrayUnion(groupId),
-      updatedAt: serverTimestamp(),
     });
     await batch.commit();
 
     return {
-      id: groupId,
-      name: cleanName,
-      inviteCode: safeCode,
-      inviteLink,
-      avatar: { color: avatarColor, imageUrl: avatarUrl || null },
+      id: OFFICIAL_GROUP_ID,
+      name: 'smart kemet',
+      description,
+      avatar: { color: '#0E0059', imageUrl: null },
       memberIds: [user.id],
+      adminIds: [user.id],
+      memberCount: 1,
+      onlyAdminsCanSend: false,
+      pinnedMessageId: null,
+      pinnedMessageText: null,
+      pinnedMessageSender: null,
       createdBy: user.id,
       createdAt: new Date().toISOString(),
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}`);
+    handleFirestoreError(error, OperationType.WRITE, `groups/${OFFICIAL_GROUP_ID}`);
   }
 }
 
-export async function joinGroupByLinkCloud(rawLinkOrCode: string, user: UserAccount): Promise<ChatGroup> {
-  const code = extractInviteCode(rawLinkOrCode).toLowerCase();
-  if (!code || code.length < 6) throw new Error('ERR_INVALID_GROUP_LINK');
+export async function requestToJoinOfficialGroupCloud(
+  user: UserAccount,
+  note?: string,
+): Promise<void> {
+  const path = `groups/${OFFICIAL_GROUP_ID}/joinRequests/${user.id}`;
+  try {
+    await setDoc(doc(db, 'groups', OFFICIAL_GROUP_ID, 'joinRequests', user.id), {
+      userId: user.id,
+      displayName: user.name.slice(0, 80),
+      avatarColor: sanitizeHex(user.avatar.color),
+      avatarUrl: (user.avatar.imageUrl || '').slice(0, 500000),
+      note: (note || '').trim().slice(0, 200),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
 
-  const inviteSnap = await getDoc(doc(db, 'groupInvites', code));
-  if (!inviteSnap.exists()) throw new Error('ERR_GROUP_NOT_FOUND');
+export async function cancelJoinRequestCloud(uid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'groups', OFFICIAL_GROUP_ID, 'joinRequests', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `groups/${OFFICIAL_GROUP_ID}/joinRequests/${uid}`);
+  }
+}
 
-  const inviteData = inviteSnap.data();
-  const groupId = inviteData.groupId as string;
-  const groupSnap = await getDoc(doc(db, 'groups', groupId));
-  if (!groupSnap.exists()) throw new Error('ERR_GROUP_NOT_FOUND');
+export function subscribeGroupJoinRequests(
+  groupId: string,
+  onRequests: (requests: GroupJoinRequest[]) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'groups', groupId, 'joinRequests'), orderBy('createdAt', 'asc'), limit(100)),
+    (snap) => {
+      onRequests(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            userId: (d.userId as string) || docSnap.id,
+            name: (d.displayName as string) || 'Member',
+            avatar: {
+              color: sanitizeHex(d.avatarColor as string),
+              imageUrl: (d.avatarUrl as string) || null,
+            },
+            note: (d.note as string) || '',
+            createdAt: timestampToIso(d.createdAt),
+          };
+        }),
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, `groups/${groupId}/joinRequests`);
+    },
+  );
+}
 
-  const g = groupSnap.data();
-  const memberRef = doc(db, 'groups', groupId, 'members', user.id);
-  const memberSnap = await getDoc(memberRef);
-
+export async function approveJoinRequestCloud(
+  groupId: string,
+  request: GroupJoinRequest,
+): Promise<void> {
   try {
     const batch = writeBatch(db);
-    if (!memberSnap.exists()) {
-      batch.set(memberRef, {
-        userId: user.id,
-        displayName: user.name.slice(0, 80),
-        avatarColor: sanitizeHex(user.avatar.color),
-        avatarUrl: (user.avatar.imageUrl || '').slice(0, 500000),
-        inviteCode: code,
-        joinedAt: serverTimestamp(),
-      });
-    }
-    batch.update(doc(db, 'privateUsers', user.id), {
-      joinedGroupIds: arrayUnion(groupId),
+    batch.set(doc(db, 'groups', groupId, 'members', request.userId), {
+      userId: request.userId,
+      displayName: request.name.slice(0, 80),
+      avatarColor: sanitizeHex(request.avatar.color),
+      avatarUrl: (request.avatar.imageUrl || '').slice(0, 500000),
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
+    batch.delete(doc(db, 'groups', groupId, 'joinRequests', request.userId));
+    batch.update(doc(db, 'groups', groupId), {
+      memberCount: increment(1),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}/members/${user.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}/joinRequests/${request.userId}`);
   }
+}
 
-  return {
-    id: groupId,
-    name: (g.name as string) || 'Group',
-    inviteCode: code,
-    inviteLink: buildInviteLink('group', code),
-    avatar: {
-      color: sanitizeHex(g.avatarColor as string),
-      imageUrl: (g.avatarUrl as string) || null,
-    },
-    memberIds: [user.id],
-    createdBy: g.createdBy as string,
-    createdAt: timestampToIso(g.createdAt),
-  };
+export async function rejectJoinRequestCloud(groupId: string, userId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'groups', groupId, 'joinRequests', userId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}/joinRequests/${userId}`);
+  }
+}
+
+export async function updateMemberRoleCloud(
+  groupId: string,
+  userId: string,
+  role: GroupRole,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'groups', groupId, 'members', userId), { role });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}/members/${userId}`);
+  }
+}
+
+export async function removeGroupMemberCloud(groupId: string, userId: string): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'groups', groupId, 'members', userId));
+    batch.update(doc(db, 'groups', groupId), {
+      memberCount: increment(-1),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}/members/${userId}`);
+  }
 }
 
 export async function leaveGroupCloud(groupId: string, uid: string): Promise<void> {
   try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'groups', groupId, 'members', uid));
-    batch.update(doc(db, 'privateUsers', uid), {
-      joinedGroupIds: arrayRemove(groupId),
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
+    await deleteDoc(doc(db, 'groups', groupId, 'members', uid));
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}/members/${uid}`);
+    handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}/members/${uid}`);
+  }
+}
+
+export async function updateGroupSettingsCloud(
+  groupId: string,
+  updates: {
+    description?: string;
+    onlyAdminsCanSend?: boolean;
+    pinnedMessageId?: string;
+    pinnedMessageText?: string;
+    pinnedMessageSender?: string;
+    avatar?: AvatarConfig;
+  },
+): Promise<void> {
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.description !== undefined) {
+    payload.description = updates.description.trim().slice(0, 300);
+  }
+  if (updates.onlyAdminsCanSend !== undefined) {
+    payload.onlyAdminsCanSend = updates.onlyAdminsCanSend;
+  }
+  if (updates.pinnedMessageId !== undefined) {
+    payload.pinnedMessageId = updates.pinnedMessageId.slice(0, 128);
+  }
+  if (updates.pinnedMessageText !== undefined) {
+    payload.pinnedMessageText = updates.pinnedMessageText.slice(0, 300);
+  }
+  if (updates.pinnedMessageSender !== undefined) {
+    payload.pinnedMessageSender = updates.pinnedMessageSender.slice(0, 80);
+  }
+  if (updates.avatar) {
+    payload.avatarColor = sanitizeHex(updates.avatar.color);
+    payload.avatarUrl = (updates.avatar.imageUrl || '').slice(0, 500000);
+  }
+  try {
+    await updateDoc(doc(db, 'groups', groupId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}`);
   }
 }
 
 export function subscribeGroupMembers(
   groupId: string,
-  onMembers: (members: UserAccount[]) => void,
+  onMembers: (members: GroupMember[]) => void,
 ): Unsubscribe {
   return onSnapshot(
-    query(collection(db, 'groups', groupId, 'members'), limit(100)),
+    query(collection(db, 'groups', groupId, 'members'), limit(200)),
     (snap) => {
-      onMembers(
-        snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            name: (d.displayName as string) || 'Member',
-            email: '',
-            avatar: {
-              color: sanitizeHex(d.avatarColor as string),
-              imageUrl: (d.avatarUrl as string) || null,
-            },
-            followingIds: [],
-            savedPostIds: [],
-            createdAt: timestampToIso(d.joinedAt),
-          };
-        }),
-      );
+      const list: GroupMember[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          userId: (d.userId as string) || docSnap.id,
+          name: (d.displayName as string) || 'Member',
+          avatar: {
+            color: sanitizeHex(d.avatarColor as string),
+            imageUrl: (d.avatarUrl as string) || null,
+          },
+          role: d.role === 'admin' ? 'admin' : 'member',
+          joinedAt: timestampToIso(d.joinedAt),
+        };
+      });
+      list.sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      onMembers(list);
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, `groups/${groupId}/members`);
@@ -834,7 +1071,7 @@ export function subscribeGroupMessages(
   const q = query(
     collection(db, 'groups', groupId, 'messages'),
     orderBy('createdAt', 'asc'),
-    limit(150),
+    limit(250),
   );
   return onSnapshot(
     q,
@@ -855,7 +1092,22 @@ export function subscribeGroupMessages(
           savedPostIds: [],
           createdAt: timestampToIso(d.createdAt),
         };
-        const mediaKind = d.mediaKind === 'image' || d.mediaKind === 'video' ? d.mediaKind : undefined;
+        const mediaKind =
+          d.mediaKind === 'image' || d.mediaKind === 'video' || d.mediaKind === 'audio'
+            ? d.mediaKind
+            : undefined;
+        const reactions: Record<string, string> = {};
+        if (d.reactions && typeof d.reactions === 'object') {
+          for (const [k, v] of Object.entries(d.reactions as Record<string, unknown>)) {
+            if (typeof v === 'string' && v) reactions[k] = v;
+          }
+        }
+        const pollVotes: Record<string, number> = {};
+        if (d.pollVotes && typeof d.pollVotes === 'object') {
+          for (const [k, v] of Object.entries(d.pollVotes as Record<string, unknown>)) {
+            if (typeof v === 'number') pollVotes[k] = v;
+          }
+        }
         return {
           id: docSnap.id,
           groupId,
@@ -864,6 +1116,17 @@ export function subscribeGroupMessages(
           mediaKind,
           mediaId: (d.mediaId as string) || null,
           mediaUrl: (d.mediaUrl as string) || null,
+          audioDurationSec: typeof d.audioDurationSec === 'number' ? d.audioDurationSec : undefined,
+          pollQuestion: (d.pollQuestion as string) || null,
+          pollOptions: Array.isArray(d.pollOptions)
+            ? d.pollOptions.filter((o): o is string => typeof o === 'string')
+            : undefined,
+          pollVotes,
+          replyToId: (d.replyToId as string) || null,
+          replyToSender: (d.replyToSender as string) || null,
+          replyToText: (d.replyToText as string) || null,
+          edited: Boolean(d.edited),
+          reactions,
           createdAt: timestampToIso(d.createdAt),
         };
       });
@@ -878,23 +1141,379 @@ export function subscribeGroupMessages(
 export async function sendGroupMessageCloud(
   groupId: string,
   user: UserAccount,
-  input: { text: string; mediaKind?: MediaKind; mediaId?: string | null; mediaUrl?: string | null },
+  input: {
+    text: string;
+    mediaKind?: MediaKind;
+    mediaId?: string | null;
+    mediaUrl?: string | null;
+    audioDurationSec?: number;
+    pollQuestion?: string;
+    pollOptions?: string[];
+    replyToId?: string | null;
+    replyToSender?: string | null;
+    replyToText?: string | null;
+  },
 ): Promise<void> {
   const messageId = makeDocId('msg');
+  const payload: Record<string, unknown> = {
+    senderId: user.id,
+    senderName: user.name.slice(0, 80),
+    senderAvatarColor: sanitizeHex(user.avatar.color),
+    senderAvatarUrl: (user.avatar.imageUrl || '').slice(0, 500000),
+    text: input.text.trim().slice(0, 2000),
+    mediaKind: input.mediaKind || '',
+    mediaId: input.mediaId || '',
+    mediaUrl: (input.mediaUrl || '').slice(0, 2048),
+    replyToId: (input.replyToId || '').slice(0, 128),
+    replyToSender: (input.replyToSender || '').slice(0, 80),
+    replyToText: (input.replyToText || '').slice(0, 240),
+    edited: false,
+    reactions: {},
+    createdAt: serverTimestamp(),
+  };
+  if (input.mediaKind === 'audio') {
+    payload.audioDurationSec = Math.min(300, Math.max(0, Math.round(input.audioDurationSec || 0)));
+  }
+  if (input.pollQuestion && input.pollOptions && input.pollOptions.length >= 2) {
+    payload.pollQuestion = input.pollQuestion.trim().slice(0, 200);
+    payload.pollOptions = input.pollOptions.map((o) => o.trim().slice(0, 100)).filter(Boolean).slice(0, 6);
+    payload.pollVotes = {};
+  }
   try {
-    await setDoc(doc(db, 'groups', groupId, 'messages', messageId), {
-      senderId: user.id,
-      senderName: user.name.slice(0, 80),
-      senderAvatarColor: sanitizeHex(user.avatar.color),
-      senderAvatarUrl: (user.avatar.imageUrl || '').slice(0, 500000),
-      text: input.text.trim().slice(0, 2000),
-      mediaKind: input.mediaKind || '',
-      mediaId: input.mediaId || '',
-      mediaUrl: (input.mediaUrl || '').slice(0, 2048),
+    await setDoc(doc(db, 'groups', groupId, 'messages', messageId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `groups/${groupId}/messages/${messageId}`);
+  }
+}
+
+export async function voteGroupPollCloud(
+  groupId: string,
+  messageId: string,
+  uid: string,
+  optionIndex: number,
+): Promise<void> {
+  try {
+    const fieldKey = `pollVotes.${uid}`;
+    await updateDoc(doc(db, 'groups', groupId, 'messages', messageId), {
+      [fieldKey]: optionIndex,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}/messages/${messageId}`);
+  }
+}
+
+export async function toggleMessageReactionCloud(
+  groupId: string,
+  messageId: string,
+  uid: string,
+  emoji: string,
+  currentEmoji?: string,
+): Promise<void> {
+  try {
+    const fieldKey = `reactions.${uid}`;
+    await updateDoc(doc(db, 'groups', groupId, 'messages', messageId), {
+      [fieldKey]: currentEmoji === emoji ? deleteField() : emoji,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}/messages/${messageId}`);
+  }
+}
+
+export async function editGroupMessageCloud(
+  groupId: string,
+  messageId: string,
+  text: string,
+): Promise<void> {
+  const clean = text.trim().slice(0, 2000);
+  if (!clean) return;
+  try {
+    await updateDoc(doc(db, 'groups', groupId, 'messages', messageId), {
+      text: clean,
+      edited: true,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}/messages/${messageId}`);
+  }
+}
+
+export async function deleteGroupMessageCloud(
+  groupId: string,
+  messageId: string,
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'groups', groupId, 'messages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}/messages/${messageId}`);
+  }
+}
+
+// ---------- Notifications Inbox ----------
+
+export async function createNotificationCloud(
+  targetUid: string,
+  actor: UserAccount,
+  input: { type: NotificationType; postId?: string; text?: string },
+): Promise<void> {
+  if (!targetUid || targetUid === actor.id) return;
+  const notifId = makeDocId('ntf');
+  try {
+    await setDoc(doc(db, 'privateUsers', targetUid, 'notifications', notifId), {
+      type: input.type,
+      actorId: actor.id,
+      actorName: actor.name.slice(0, 80),
+      actorAvatarColor: sanitizeHex(actor.avatar.color),
+      actorAvatarUrl: (actor.avatar.imageUrl || '').slice(0, 500000),
+      postId: (input.postId || '').slice(0, 128),
+      text: (input.text || '').slice(0, 240),
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Notifications are best-effort and must not block primary actions
+  }
+}
+
+export function subscribeNotifications(
+  uid: string,
+  onChange: (items: NotificationItem[]) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(
+      collection(db, 'privateUsers', uid, 'notifications'),
+      orderBy('createdAt', 'desc'),
+      limit(40),
+    ),
+    (snap) => {
+      onChange(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            type: (d.type as NotificationType) || 'like',
+            actorId: (d.actorId as string) || '',
+            actorName: (d.actorName as string) || 'Member',
+            actorAvatar: {
+              color: sanitizeHex(d.actorAvatarColor as string),
+              imageUrl: (d.actorAvatarUrl as string) || null,
+            },
+            postId: (d.postId as string) || undefined,
+            text: (d.text as string) || undefined,
+            read: Boolean(d.read),
+            createdAt: timestampToIso(d.createdAt),
+          };
+        }),
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, `privateUsers/${uid}/notifications`);
+    },
+  );
+}
+
+export async function markAllNotificationsReadCloud(
+  uid: string,
+  items: NotificationItem[],
+): Promise<void> {
+  const unread = items.filter((n) => !n.read).slice(0, 30);
+  if (unread.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const item of unread) {
+      batch.update(doc(db, 'privateUsers', uid, 'notifications', item.id), { read: true });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `privateUsers/${uid}/notifications`);
+  }
+}
+
+// ---------- Community Events & Live RSVPs ----------
+
+export function subscribeEvents(onChange: (events: CommunityEvent[]) => void): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'events'), orderBy('createdAt', 'desc'), limit(40)),
+    (snap) => {
+      onChange(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            title: (d.title as string) || '',
+            description: (d.description as string) || '',
+            location: (d.location as string) || '',
+            eventDate: (d.eventDate as string) || '',
+            createdBy: (d.createdBy as string) || '',
+            createdByName: (d.createdByName as string) || 'Member',
+            createdAt: timestampToIso(d.createdAt),
+          };
+        }),
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'events');
+    },
+  );
+}
+
+export async function createEventCloud(
+  user: UserAccount,
+  input: { title: string; description: string; location: string; eventDate: string },
+): Promise<void> {
+  const eventId = makeDocId('evt');
+  try {
+    await setDoc(doc(db, 'events', eventId), {
+      title: input.title.trim().slice(0, 120),
+      description: input.description.trim().slice(0, 800),
+      location: input.location.trim().slice(0, 160),
+      eventDate: input.eventDate.trim().slice(0, 64),
+      createdBy: user.id,
+      createdByName: user.name.slice(0, 80),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `groups/${groupId}/messages/${messageId}`);
+    handleFirestoreError(error, OperationType.CREATE, `events/${eventId}`);
+  }
+}
+
+export async function deleteEventCloud(eventId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'events', eventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `events/${eventId}`);
+  }
+}
+
+export function subscribeEventRsvps(
+  eventId: string,
+  onChange: (uids: string[]) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'events', eventId, 'rsvps'), limit(200)),
+    (snap) => {
+      onChange(snap.docs.map((d) => d.id));
+    },
+    () => {
+      // Non-fatal
+    },
+  );
+}
+
+export async function toggleEventRsvpCloud(
+  eventId: string,
+  uid: string,
+  currentlyGoing: boolean,
+): Promise<void> {
+  const ref = doc(db, 'events', eventId, 'rsvps', uid);
+  try {
+    if (currentlyGoing) {
+      await deleteDoc(ref);
+    } else {
+      await setDoc(ref, { userId: uid, createdAt: serverTimestamp() });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `events/${eventId}/rsvps/${uid}`);
+  }
+}
+
+// ---------- Weekly Archaeological Quiz ----------
+
+export function subscribeQuizQuestions(
+  onChange: (questions: QuizQuestion[]) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'quizzes'), orderBy('createdAt', 'desc'), limit(30)),
+    (snap) => {
+      onChange(
+        snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            question: (d.question as string) || '',
+            options: Array.isArray(d.options)
+              ? d.options.filter((o): o is string => typeof o === 'string')
+              : [],
+            correctIndex: typeof d.correctIndex === 'number' ? d.correctIndex : 0,
+            explanation: (d.explanation as string) || '',
+            createdBy: (d.createdBy as string) || '',
+            createdByName: (d.createdByName as string) || 'Member',
+            createdAt: timestampToIso(d.createdAt),
+          };
+        }),
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'quizzes');
+    },
+  );
+}
+
+export async function createQuizQuestionCloud(
+  user: UserAccount,
+  input: { question: string; options: string[]; correctIndex: number; explanation: string },
+): Promise<void> {
+  const quizId = makeDocId('qz');
+  const cleanOptions = input.options.map((o) => o.trim().slice(0, 120)).filter(Boolean).slice(0, 4);
+  try {
+    await setDoc(doc(db, 'quizzes', quizId), {
+      question: input.question.trim().slice(0, 300),
+      options: cleanOptions,
+      correctIndex: Math.min(Math.max(0, input.correctIndex), Math.max(0, cleanOptions.length - 1)),
+      explanation: input.explanation.trim().slice(0, 400),
+      createdBy: user.id,
+      createdByName: user.name.slice(0, 80),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `quizzes/${quizId}`);
+  }
+}
+
+export async function deleteQuizQuestionCloud(quizId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'quizzes', quizId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `quizzes/${quizId}`);
+  }
+}
+
+export function subscribeQuizAnswers(
+  quizId: string,
+  onChange: (answers: Record<string, { selectedIndex: number; isCorrect: boolean }>) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'quizzes', quizId, 'answers'), limit(200)),
+    (snap) => {
+      const map: Record<string, { selectedIndex: number; isCorrect: boolean }> = {};
+      for (const d of snap.docs) {
+        const data = d.data();
+        map[d.id] = {
+          selectedIndex: typeof data.selectedIndex === 'number' ? data.selectedIndex : 0,
+          isCorrect: Boolean(data.isCorrect),
+        };
+      }
+      onChange(map);
+    },
+    () => {
+      // Non-fatal
+    },
+  );
+}
+
+export async function submitQuizAnswerCloud(
+  quizId: string,
+  uid: string,
+  selectedIndex: number,
+  isCorrect: boolean,
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'quizzes', quizId, 'answers', uid), {
+      userId: uid,
+      selectedIndex,
+      isCorrect,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `quizzes/${quizId}/answers/${uid}`);
   }
 }
 

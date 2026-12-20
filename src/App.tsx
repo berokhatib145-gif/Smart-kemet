@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Feather, Plus } from 'lucide-react';
+import { Feather, Hash, Plus, Search, X } from 'lucide-react';
 import { SplashScreen } from './components/SplashScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { TopBar } from './components/TopBar';
@@ -9,56 +9,88 @@ import { StoriesRow } from './components/StoriesRow';
 import { PostComposer } from './components/PostComposer';
 import { CloudPostItem } from './components/CloudPostItem';
 import { ProfileView } from './components/ProfileView';
+import { MemberProfileView } from './components/MemberProfileView';
 import { ChatHubView } from './components/ChatHubView';
 import { GroupRoomView } from './components/GroupRoomView';
 import { VideoCallView } from './components/VideoCallView';
 import { AboutView, ActivitiesView, SavedPostsView } from './components/InfoViews';
+import { Avatar } from './components/Avatar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { extractInviteTarget, type ParsedInviteTarget } from './services/config';
 import { auth } from './services/firebase';
 import {
+  OFFICIAL_GROUP_ID,
   addCommentCloud,
+  approveJoinRequestCloud,
+  cancelJoinRequestCloud,
   createCallRoomCloud,
-  createGroupCloud,
+  createEventCloud,
+  createNotificationCloud,
   createPostCloud,
+  createQuizQuestionCloud,
   createStoryCloud,
+  deleteEventCloud,
+  deleteGroupMessageCloud,
   deletePostCloud,
+  deleteQuizQuestionCloud,
   deleteStoryCloud,
+  editGroupMessageCloud,
   ensureUserDocuments,
-  joinGroupByLinkCloud,
+  initializeOfficialGroupCloud,
   leaveGroupCloud,
-  loadGroupsByIds,
+  markAllNotificationsReadCloud,
   markStoryViewedCloud,
   refreshPublicUserProfile,
+  rejectJoinRequestCloud,
+  removeGroupMemberCloud,
+  requestToJoinOfficialGroupCloud,
   resolveCallRoomCloud,
   sendGroupMessageCloud,
-  signInWithEmailCloud,
+  signInOrUpWithPasswordCloud,
   signInWithGoogleCloud,
   signOutCloud,
-  signUpWithEmailCloud,
   subscribeActiveStories,
+  subscribeEvents,
+  subscribeGroupJoinRequests,
   subscribeGroupMembers,
   subscribeGroupMessages,
+  subscribeMyGroupMembership,
+  subscribeMyJoinRequest,
+  subscribeNotifications,
+  subscribeOfficialGroup,
   subscribePublicPosts,
+  subscribeQuizQuestions,
   subscribeUserPrivateState,
   toggleFollowCloud,
   toggleLikePostCloud,
+  toggleMessageReactionCloud,
   toggleSavePostCloud,
+  updateGroupSettingsCloud,
+  updateMemberRoleCloud,
   updatePostTextCloud,
   updateUserProfileCloud,
+  voteGroupPollCloud,
 } from './services/firebaseService';
-import type {
-  AvatarConfig,
-  BackendStatus,
-  ChatGroup,
-  ChatMessage,
-  Language,
-  MediaKind,
-  Post,
-  ScreenRoute,
-  Story,
-  UserAccount,
-  VideoCallRoom,
+import {
+  POST_CATEGORIES,
+  type AvatarConfig,
+  type BackendStatus,
+  type ChatGroup,
+  type ChatMessage,
+  type CommunityEvent,
+  type GroupJoinRequest,
+  type GroupMember,
+  type GroupRole,
+  type Language,
+  type MediaKind,
+  type NotificationItem,
+  type Post,
+  type PostCategory,
+  type QuizQuestion,
+  type ScreenRoute,
+  type Story,
+  type UserAccount,
+  type VideoCallRoom,
 } from './services/types';
 import { TRANSLATIONS } from './i18n/translations';
 
@@ -104,16 +136,18 @@ function SmartKemetApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
-  const [joinedGroupIds, setJoinedGroupIds] = useState<string[]>([]);
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [postAuthors, setPostAuthors] = useState<Record<string, UserAccount>>({});
   const [stories, setStories] = useState<Story[]>([]);
   const [storyAuthors, setStoryAuthors] = useState<Record<string, UserAccount>>({});
 
-  const [groups, setGroups] = useState<ChatGroup[]>([]);
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
-  const [activeGroupMembers, setActiveGroupMembers] = useState<UserAccount[]>([]);
+  const [officialGroup, setOfficialGroup] = useState<ChatGroup | null>(null);
+  const [officialGroupLoaded, setOfficialGroupLoaded] = useState(false);
+  const [myMembership, setMyMembership] = useState<GroupMember | null>(null);
+  const [myJoinRequest, setMyJoinRequest] = useState<GroupJoinRequest | null>(null);
+  const [activeGroupMembers, setActiveGroupMembers] = useState<GroupMember[]>([]);
+  const [groupJoinRequests, setGroupJoinRequests] = useState<GroupJoinRequest[]>([]);
   const [activeGroupMessages, setActiveGroupMessages] = useState<ChatMessage[]>([]);
   const [activeGroupMessageAuthors, setActiveGroupMessageAuthors] = useState<
     Record<string, UserAccount>
@@ -121,6 +155,14 @@ function SmartKemetApp() {
 
   const [activeCallRoom, setActiveCallRoom] = useState<VideoCallRoom | null>(null);
   const [previousRouteBeforeCall, setPreviousRouteBeforeCall] = useState<ScreenRoute>('chat');
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [events, setEvents] = useState<CommunityEvent[]>([]);
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [feedSearchQuery, setFeedSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<PostCategory | ''>('');
+  const [selectedHashtag, setSelectedHashtag] = useState<string>('');
 
   const [route, setRoute] = useState<ScreenRoute>('splash');
   const [splashDone, setSplashDone] = useState(false);
@@ -146,33 +188,40 @@ function SmartKemetApp() {
 
   // Firebase Auth readiness gate
   useEffect(() => {
+    let active = true;
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
-        setCurrentUser(null);
-        setJoinedGroupIds([]);
-        setPosts([]);
-        setStories([]);
-        setGroups([]);
-        setAuthReady(true);
-        return;
-      }
-
-      if (!fbUser.emailVerified) {
-        setCurrentUser(null);
-        setAuthReady(true);
+        if (active) {
+          setCurrentUser(null);
+          setPosts([]);
+          setStories([]);
+          setOfficialGroup(null);
+          setOfficialGroupLoaded(false);
+          setMyMembership(null);
+          setMyJoinRequest(null);
+          setGroupJoinRequests([]);
+          setNotifications([]);
+          setEvents([]);
+          setQuizQuestions([]);
+          setAuthReady(true);
+        }
         return;
       }
 
       try {
         const account = await ensureUserDocuments(fbUser);
-        setCurrentUser(account);
+        if (active) setCurrentUser(account);
       } catch {
-        setCurrentUser(null);
+        if (active) setCurrentUser(null);
       } finally {
-        setAuthReady(true);
+        if (active) setAuthReady(true);
       }
     });
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   // Transition cleanly after splash finishes & auth resolves
@@ -211,11 +260,11 @@ function SmartKemetApp() {
     });
 
     const unsubPriv = subscribeUserPrivateState(currentUid, (priv) => {
-      setJoinedGroupIds(priv.joinedGroupIds);
       setCurrentUser((prev) =>
         prev
           ? {
               ...prev,
+              phone: priv.phone ?? prev.phone,
               followingIds: priv.followingIds,
               savedPostIds: priv.savedPostIds,
             }
@@ -223,45 +272,61 @@ function SmartKemetApp() {
       );
     });
 
+    const unsubGroup = subscribeOfficialGroup((grp) => {
+      setOfficialGroup(grp);
+      setOfficialGroupLoaded(true);
+    });
+
+    const unsubMyMember = subscribeMyGroupMembership(currentUid, (member) => {
+      setMyMembership(member);
+    });
+
+    const unsubMyRequest = subscribeMyJoinRequest(currentUid, (req) => {
+      setMyJoinRequest(req);
+    });
+
+    const unsubNotifs = subscribeNotifications(currentUid, setNotifications);
+    const unsubEvents = subscribeEvents(setEvents);
+    const unsubQuizzes = subscribeQuizQuestions(setQuizQuestions);
+
     return () => {
       unsubPosts();
       unsubStories();
       unsubPriv();
+      unsubGroup();
+      unsubMyMember();
+      unsubMyRequest();
+      unsubNotifs();
+      unsubEvents();
+      unsubQuizzes();
     };
   }, [authReady, currentUid]);
 
-  // Refresh joined group docs whenever joinedGroupIds changes
-  const joinedGroupsKey = joinedGroupIds.join(',');
+  // Live admin join requests listener (only attached when current user is an admin)
+  const isGroupAdmin = myMembership?.role === 'admin';
   useEffect(() => {
-    if (!currentUid) {
-      setGroups([]);
+    if (!currentUid || !isGroupAdmin || !officialGroup) {
+      setGroupJoinRequests([]);
       return;
     }
-    if (joinedGroupIds.length === 0) {
-      setGroups([]);
-      return;
-    }
-    let cancelled = false;
-    loadGroupsByIds(joinedGroupIds).then((loaded) => {
-      if (!cancelled) setGroups(loaded);
+    return subscribeGroupJoinRequests(officialGroup.id, (reqs) => {
+      setGroupJoinRequests(reqs);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUid, joinedGroupsKey]);
+  }, [currentUid, isGroupAdmin, officialGroup?.id]);
 
-  // Live group messages & members when inside a specific group room
+  // Live group messages & members when inside the official smart kemet room
+  const isGroupMember = Boolean(myMembership);
   useEffect(() => {
-    if (route !== 'group' || !activeGroupId || !currentUid) {
+    if (route !== 'group' || !officialGroup || !isGroupMember || !currentUid) {
       setActiveGroupMembers([]);
       setActiveGroupMessages([]);
       setActiveGroupMessageAuthors({});
       return;
     }
-    const unsubMembers = subscribeGroupMembers(activeGroupId, (members) => {
+    const unsubMembers = subscribeGroupMembers(officialGroup.id, (members) => {
       setActiveGroupMembers(members);
     });
-    const unsubMessages = subscribeGroupMessages(activeGroupId, (msgs, authors) => {
+    const unsubMessages = subscribeGroupMessages(officialGroup.id, (msgs, authors) => {
       setActiveGroupMessages(msgs);
       setActiveGroupMessageAuthors(authors);
     });
@@ -269,9 +334,16 @@ function SmartKemetApp() {
       unsubMembers();
       unsubMessages();
     };
-  }, [route, activeGroupId, currentUid]);
+  }, [route, officialGroup?.id, isGroupMember, currentUid]);
 
-  // Auto-open deep-linked group or video call room immediately after sign-in!
+  // Kick cleanly back to Community Hub if removed from the group while inside
+  useEffect(() => {
+    if (route === 'group' && officialGroupLoaded && !isGroupMember) {
+      setRoute('chat');
+    }
+  }, [route, officialGroupLoaded, isGroupMember]);
+
+  // Auto-open deep-linked live video call room immediately after sign-in!
   useEffect(() => {
     if (!currentUser || !splashDone || handledInviteRef.current) return;
     const invite = pendingInviteRef.current;
@@ -281,19 +353,7 @@ function SmartKemetApp() {
     clearPendingInvite();
 
     (async () => {
-      if (invite.type === 'group') {
-        try {
-          const group = await joinGroupByLinkCloud(invite.code, currentUser);
-          setGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [group, ...prev]));
-          setActiveGroupId(group.id);
-          setRoute('group');
-          showToast(`Joined ${group.name}`);
-        } catch (err) {
-          const code = err instanceof Error ? err.message : 'ERR_GROUP_NOT_FOUND';
-          showToast(t.errors[code] || t.errors.ERR_GROUP_NOT_FOUND);
-          setRoute('chat');
-        }
-      } else if (invite.type === 'call') {
+      if (invite.type === 'call') {
         const room = await resolveCallRoomCloud(invite.code);
         if (room) {
           setPreviousRouteBeforeCall('chat');
@@ -303,6 +363,8 @@ function SmartKemetApp() {
           showToast(t.errors.ERR_CALL_NOT_FOUND);
           setRoute('chat');
         }
+      } else {
+        setRoute('chat');
       }
     })();
   }, [currentUser, splashDone, showToast, t.errors]);
@@ -325,7 +387,15 @@ function SmartKemetApp() {
       ...activeGroupMessageAuthors,
     };
     for (const m of activeGroupMembers) {
-      map[m.id] = m;
+      map[m.userId] = {
+        id: m.userId,
+        name: m.name,
+        email: '',
+        avatar: m.avatar,
+        followingIds: [],
+        savedPostIds: [],
+        createdAt: m.joinedAt,
+      };
     }
     if (currentUser) {
       map[currentUser.id] = currentUser;
@@ -333,15 +403,51 @@ function SmartKemetApp() {
     return map;
   }, [storyAuthors, postAuthors, activeGroupMessageAuthors, activeGroupMembers, currentUser]);
 
-  const activeGroup = useMemo(() => {
-    if (!activeGroupId) return null;
-    const found = groups.find((g) => g.id === activeGroupId);
-    if (!found) return null;
-    if (activeGroupMembers.length > 0) {
-      return { ...found, memberIds: activeGroupMembers.map((m) => m.id) };
-    }
-    return found;
-  }, [activeGroupId, groups, activeGroupMembers]);
+  const groupsList = useMemo(() => {
+    if (!officialGroup || !myMembership) return [];
+    return [
+      {
+        ...officialGroup,
+        memberIds:
+          activeGroupMembers.length > 0
+            ? activeGroupMembers.map((m) => m.userId)
+            : [currentUser?.id || ''],
+      },
+    ];
+  }, [officialGroup, myMembership, activeGroupMembers, currentUser?.id]);
+
+  const filteredPosts = useMemo(() => {
+    const q = feedSearchQuery.trim().toLowerCase();
+    return posts.filter((post) => {
+      if (selectedCategory && post.category !== selectedCategory) return false;
+      if (selectedHashtag) {
+        const tag = selectedHashtag.toLowerCase();
+        const inTags = (post.hashtags || []).includes(tag);
+        const inText = post.text.toLowerCase().includes(`#${tag}`);
+        if (!inTags && !inText) return false;
+      }
+      if (q) {
+        const authorName = (usersById[post.authorId]?.name || '').toLowerCase();
+        const inText = post.text.toLowerCase().includes(q);
+        const inTags = (post.hashtags || []).some((tg) => tg.includes(q.replace(/^#/, '')));
+        if (!inText && !authorName.includes(q) && !inTags) return false;
+      }
+      return true;
+    });
+  }, [posts, selectedCategory, selectedHashtag, feedSearchQuery, usersById]);
+
+  const matchingMembers = useMemo(() => {
+    const q = feedSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return Object.values(usersById)
+      .filter((u) => u.name.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [feedSearchQuery, usersById]);
+
+  const selectedMember = useMemo(() => {
+    if (!selectedMemberId) return null;
+    return usersById[selectedMemberId] || null;
+  }, [selectedMemberId, usersById]);
 
   // Auth handlers
   const handleGoogleSignIn = async () => {
@@ -350,33 +456,21 @@ function SmartKemetApp() {
     setCurrentUser(account);
   };
 
-  const handleSignIn = async (email: string, password: string) => {
-    const fbUser = await signInWithEmailCloud(email, password);
-    if (!fbUser.emailVerified) {
-      throw new Error('ERR_VERIFY_EMAIL');
-    }
-    const account = await ensureUserDocuments(fbUser);
-    setCurrentUser(account);
-  };
-
-  const handleSignUp = async (
-    name: string,
-    email: string,
-    password: string,
-    avatar: AvatarConfig,
-  ) => {
-    const fbUser = await signUpWithEmailCloud(name, email, password, avatar);
-    if (!fbUser.emailVerified) {
-      throw new Error('ERR_VERIFY_EMAIL');
-    }
-    const account = await ensureUserDocuments(fbUser, name, avatar);
+  const handlePasswordAuth = async (input: {
+    mode: 'signin' | 'signup';
+    name?: string;
+    email: string;
+    password: string;
+    avatar?: AvatarConfig;
+  }) => {
+    const fbUser = await signInOrUpWithPasswordCloud(input);
+    const account = await ensureUserDocuments(fbUser, input.name, input.avatar);
     setCurrentUser(account);
   };
 
   const handleSignOut = async () => {
     await signOutCloud();
     setCurrentUser(null);
-    setActiveGroupId(null);
     setActiveCallRoom(null);
     setDrawerOpen(false);
     setRoute('signin');
@@ -433,6 +527,7 @@ function SmartKemetApp() {
   // Post handlers (worldwide cloud sync)
   const handlePublishPost = async (input: {
     text: string;
+    category?: PostCategory | '';
     mediaKind?: MediaKind;
     mediaId?: string | null;
     mediaUrl?: string | null;
@@ -444,12 +539,25 @@ function SmartKemetApp() {
   const handleToggleLike = async (postId: string, currentlyLiked = false) => {
     if (!currentUser) return;
     await toggleLikePostCloud(postId, currentUser.id, currentlyLiked);
+    if (!currentlyLiked) {
+      const targetPost = posts.find((p) => p.id === postId);
+      if (targetPost && targetPost.authorId !== currentUser.id) {
+        void createNotificationCloud(targetPost.authorId, currentUser, {
+          type: 'like',
+          postId,
+          text: targetPost.text.slice(0, 120),
+        });
+      }
+    }
   };
 
   const handleToggleFollow = async (targetUserId: string) => {
     if (!currentUser) return;
     const currentlyFollowing = currentUser.followingIds.includes(targetUserId);
     await toggleFollowCloud(currentUser.id, targetUserId, currentlyFollowing);
+    if (!currentlyFollowing && targetUserId !== currentUser.id) {
+      void createNotificationCloud(targetUserId, currentUser, { type: 'follow' });
+    }
   };
 
   const handleToggleSave = async (postId: string) => {
@@ -461,6 +569,14 @@ function SmartKemetApp() {
   const handleAddComment = async (postId: string, text: string) => {
     if (!currentUser) return;
     await addCommentCloud(postId, currentUser, text);
+    const targetPost = posts.find((p) => p.id === postId);
+    if (targetPost && targetPost.authorId !== currentUser.id) {
+      void createNotificationCloud(targetPost.authorId, currentUser, {
+        type: 'comment',
+        postId,
+        text: text.trim().slice(0, 120),
+      });
+    }
   };
 
   const handleUpdatePostText = async (postId: string, text: string) => {
@@ -484,25 +600,104 @@ function SmartKemetApp() {
     }
   };
 
-  // Chat & Unique Group Deep Link handlers
-  const handleCreateGroup = async (input: {
-    name: string;
-    inviteCode: string;
-    avatar: AvatarConfig;
-  }) => {
+  // Member profile, hashtags & notification handlers
+  const handleOpenMember = useCallback(
+    async (userId: string) => {
+      if (!currentUser) return;
+      if (userId === currentUser.id) {
+        setRoute('profile');
+        return;
+      }
+      setSelectedMemberId(userId);
+      setRoute('member');
+      if (!usersById[userId]) {
+        const fetched = await refreshPublicUserProfile(userId);
+        if (fetched) {
+          setPostAuthors((prev) => ({ ...prev, [userId]: fetched }));
+        }
+      }
+    },
+    [currentUser, usersById],
+  );
+
+  const handleHashtagClick = useCallback((tag: string) => {
+    setSelectedHashtag(tag.toLowerCase());
+    setRoute('feed');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleMarkAllNotificationsRead = async () => {
     if (!currentUser) return;
-    const group = await createGroupCloud(currentUser, input);
-    setGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [group, ...prev]));
-    setActiveGroupId(group.id);
-    setRoute('group');
+    await markAllNotificationsReadCloud(currentUser.id, notifications);
   };
 
-  const handleJoinGroupByLink = async (rawLink: string) => {
+  const handleNotificationClick = (item: NotificationItem) => {
+    if (item.type === 'join_request' || item.type === 'join_approved') {
+      setRoute('chat');
+    } else if (item.type === 'follow') {
+      void handleOpenMember(item.actorId);
+    } else {
+      setRoute('feed');
+    }
+  };
+
+  // Events & Quiz handlers
+  const handleCreateEvent = async (input: {
+    title: string;
+    description: string;
+    location: string;
+    eventDate: string;
+  }) => {
     if (!currentUser) return;
-    const group = await joinGroupByLinkCloud(rawLink, currentUser);
-    setGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [group, ...prev]));
-    setActiveGroupId(group.id);
-    setRoute('group');
+    await createEventCloud(currentUser, input);
+    showToast('Event published');
+  };
+
+  const handleDeleteEvent = async (eventId: string) => {
+    await deleteEventCloud(eventId);
+    showToast('Event deleted');
+  };
+
+  const handleCreateQuiz = async (input: {
+    question: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  }) => {
+    if (!currentUser) return;
+    await createQuizQuestionCloud(currentUser, input);
+    showToast('Quiz question published');
+  };
+
+  const handleDeleteQuiz = async (quizId: string) => {
+    await deleteQuizQuestionCloud(quizId);
+    showToast('Quiz question deleted');
+  };
+
+  // Official smart kemet group handlers (admin-approved, WhatsApp-style)
+  const handleInitializeGroup = async () => {
+    if (!currentUser) return;
+    const group = await initializeOfficialGroupCloud(currentUser);
+    setOfficialGroup(group);
+    showToast('smart kemet group is live');
+  };
+
+  const handleRequestToJoin = async (note: string) => {
+    if (!currentUser) return;
+    await requestToJoinOfficialGroupCloud(currentUser, note);
+    if (officialGroup?.createdBy && officialGroup.createdBy !== currentUser.id) {
+      void createNotificationCloud(officialGroup.createdBy, currentUser, {
+        type: 'join_request',
+        text: note.trim().slice(0, 120),
+      });
+    }
+    showToast('Join request sent');
+  };
+
+  const handleCancelJoinRequest = async () => {
+    if (!currentUser) return;
+    await cancelJoinRequestCloud(currentUser.id);
+    showToast('Join request cancelled');
   };
 
   const handleSendMessage = async (input: {
@@ -510,26 +705,102 @@ function SmartKemetApp() {
     mediaKind?: MediaKind;
     mediaId?: string | null;
     mediaUrl?: string | null;
+    audioDurationSec?: number;
+    pollQuestion?: string;
+    pollOptions?: string[];
+    replyToId?: string | null;
+    replyToSender?: string | null;
+    replyToText?: string | null;
   }) => {
-    if (!currentUser || !activeGroup) return;
-    await sendGroupMessageCloud(activeGroup.id, currentUser, input);
+    if (!currentUser) return;
+    await sendGroupMessageCloud(OFFICIAL_GROUP_ID, currentUser, input);
+  };
+
+  const handleVotePoll = async (messageId: string, optionIndex: number) => {
+    if (!currentUser) return;
+    await voteGroupPollCloud(OFFICIAL_GROUP_ID, messageId, currentUser.id, optionIndex);
+  };
+
+  const handleToggleReaction = async (
+    messageId: string,
+    emoji: string,
+    currentEmoji?: string,
+  ) => {
+    if (!currentUser) return;
+    await toggleMessageReactionCloud(OFFICIAL_GROUP_ID, messageId, currentUser.id, emoji, currentEmoji);
+  };
+
+  const handleEditMessage = async (messageId: string, text: string) => {
+    await editGroupMessageCloud(OFFICIAL_GROUP_ID, messageId, text);
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    await deleteGroupMessageCloud(OFFICIAL_GROUP_ID, messageId);
+  };
+
+  const handlePinMessage = async (msg: ChatMessage | null) => {
+    if (!msg) {
+      await updateGroupSettingsCloud(OFFICIAL_GROUP_ID, {
+        pinnedMessageId: '',
+        pinnedMessageText: '',
+        pinnedMessageSender: '',
+      });
+      showToast('Message unpinned');
+      return;
+    }
+    const senderName = usersById[msg.senderId]?.name || 'Member';
+    await updateGroupSettingsCloud(OFFICIAL_GROUP_ID, {
+      pinnedMessageId: msg.id,
+      pinnedMessageText: (
+        msg.text ||
+        msg.pollQuestion ||
+        (msg.mediaKind === 'audio' ? 'Voice note' : msg.mediaKind) ||
+        'Pinned message'
+      ).slice(0, 300),
+      pinnedMessageSender: senderName.slice(0, 80),
+    });
+    showToast('Message pinned');
+  };
+
+  const handleApproveRequest = async (req: GroupJoinRequest) => {
+    await approveJoinRequestCloud(OFFICIAL_GROUP_ID, req);
+    if (currentUser) {
+      void createNotificationCloud(req.userId, currentUser, {
+        type: 'join_approved',
+        text: 'Welcome to smart kemet!',
+      });
+    }
+    showToast(`${req.name} joined smart kemet`);
+  };
+
+  const handleRejectRequest = async (userId: string) => {
+    await rejectJoinRequestCloud(OFFICIAL_GROUP_ID, userId);
+    showToast('Request declined');
+  };
+
+  const handleUpdateMemberRole = async (userId: string, role: GroupRole) => {
+    await updateMemberRoleCloud(OFFICIAL_GROUP_ID, userId, role);
+    showToast(role === 'admin' ? 'Promoted to admin' : 'Admin role removed');
+  };
+
+  const handleRemoveMember = async (userId: string) => {
+    await removeGroupMemberCloud(OFFICIAL_GROUP_ID, userId);
+    showToast('Member removed');
+  };
+
+  const handleUpdateGroupSettings = async (updates: {
+    description?: string;
+    onlyAdminsCanSend?: boolean;
+  }) => {
+    await updateGroupSettingsCloud(OFFICIAL_GROUP_ID, updates);
+    showToast('Group updated');
   };
 
   const handleLeaveGroup = async () => {
-    if (!currentUser || !activeGroup) return;
-    await leaveGroupCloud(activeGroup.id, currentUser.id);
-    setGroups((prev) => prev.filter((g) => g.id !== activeGroup.id));
-    setActiveGroupId(null);
+    if (!currentUser) return;
+    await leaveGroupCloud(OFFICIAL_GROUP_ID, currentUser.id);
     setRoute('chat');
-  };
-
-  const handleCopyInviteLink = async (link: string) => {
-    try {
-      await navigator.clipboard.writeText(link);
-      showToast(t.linkCopied);
-    } catch {
-      showToast(link);
-    }
+    showToast('Left smart kemet');
   };
 
   // Unique Live Video Call handlers
@@ -575,8 +846,7 @@ function SmartKemetApp() {
         backendStatus={FIREBASE_STATUS}
         onSwitchMode={(next) => setRoute(next)}
         onGoogleSignIn={handleGoogleSignIn}
-        onSignIn={handleSignIn}
-        onSignUp={handleSignUp}
+        onPasswordAuth={handlePasswordAuth}
       />
     );
   }
@@ -601,23 +871,36 @@ function SmartKemetApp() {
     );
   }
 
-  // Dedicated full-screen Group Chat Room
-  if (route === 'group' && activeGroup) {
+  // Dedicated full-screen WhatsApp-style official smart kemet Group Chat Room
+  if (route === 'group' && officialGroup && isGroupMember) {
     return (
       <>
         <GroupRoomView
           language={language}
-          group={activeGroup}
+          group={officialGroup}
+          members={activeGroupMembers}
+          joinRequests={groupJoinRequests}
           messages={activeGroupMessages}
           currentUser={currentUser}
           usersById={usersById}
+          isAdmin={isGroupAdmin}
           onBack={() => setRoute('chat')}
           onStartVideoCall={() =>
-            handleCreateCall({ id: activeGroup.id, name: activeGroup.name })
+            handleCreateCall({ id: officialGroup.id, name: officialGroup.name })
           }
           onSendMessage={handleSendMessage}
+          onVotePoll={handleVotePoll}
+          onToggleReaction={handleToggleReaction}
+          onEditMessage={handleEditMessage}
+          onDeleteMessage={handleDeleteMessage}
+          onPinMessage={handlePinMessage}
+          onApproveRequest={handleApproveRequest}
+          onRejectRequest={handleRejectRequest}
+          onUpdateMemberRole={handleUpdateMemberRole}
+          onRemoveMember={handleRemoveMember}
+          onUpdateGroupSettings={handleUpdateGroupSettings}
           onLeaveGroup={handleLeaveGroup}
-          onCopyInviteLink={handleCopyInviteLink}
+          onOpenMember={handleOpenMember}
         />
         {toast && (
           <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full bg-[#F5F2EF] text-[#0D0052] text-xs font-bold shadow-xl animate-smke-pop">
@@ -632,8 +915,11 @@ function SmartKemetApp() {
     <div className="min-h-dvh kemet-canvas flex flex-col">
       <TopBar
         language={language}
+        notifications={notifications}
         onLogoClick={() => setRoute('feed')}
         onOpenDrawer={() => setDrawerOpen(true)}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+        onNotificationClick={handleNotificationClick}
       />
 
       {layoutGuideEnabled && (
@@ -665,6 +951,92 @@ function SmartKemetApp() {
               onPublish={handlePublishPost}
             />
 
+            {/* Feed Search & Category Filter Bar */}
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#F5F2EF]/50 absolute top-1/2 -translate-y-1/2 start-4 pointer-events-none" />
+                <input
+                  type="text"
+                  value={feedSearchQuery}
+                  onChange={(e) => setFeedSearchQuery(e.target.value)}
+                  placeholder="Search posts, #hashtags, or members..."
+                  className="kemet-input w-full h-11 rounded-full ps-11 pe-10 text-xs sm:text-sm"
+                />
+                {feedSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setFeedSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 -translate-y-1/2 end-3 w-7 h-7 rounded-full text-[#F5F2EF]/60 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Matching Member Chips while searching */}
+              {matchingMembers.length > 0 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                  {matchingMembers.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => void handleOpenMember(member.id)}
+                      className="rounded-full bg-[#2C2066]/90 hover:bg-[#3A2B80] border border-[#F5F2EF]/15 ps-1.5 pe-3 py-1 inline-flex items-center gap-2 shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Avatar name={member.name} avatar={member.avatar} size="xs" />
+                      <span className="text-xs font-semibold text-white whitespace-nowrap">
+                        {member.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Category Filter Chips + Active Hashtag */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {selectedHashtag && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHashtag('')}
+                    className="px-3 py-1.5 rounded-full bg-[#E6B84D] text-[#0D0052] text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Hash className="w-3 h-3" />
+                    <span>{selectedHashtag}</span>
+                    <X className="w-3 h-3 ms-0.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('')}
+                  className={`px-3.5 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    !selectedCategory
+                      ? 'bg-[#F5F2EF] text-[#0D0052]'
+                      : 'bg-[#2C2066]/70 text-[#F5F2EF]/80 hover:text-white'
+                  }`}
+                >
+                  All
+                </button>
+                {POST_CATEGORIES.map((cat) => {
+                  const active = selectedCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(active ? '' : cat.id)}
+                      className={`px-3.5 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#F5F2EF] text-[#0D0052]'
+                          : 'bg-[#2C2066]/70 text-[#F5F2EF]/80 hover:text-white'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {posts.length === 0 ? (
               <section className="rounded-[30px] kemet-card-solid px-6 py-16 text-center flex flex-col items-center gap-3">
                 <div className="w-12 h-12 rounded-full bg-[#0A0042] text-[#F5F2EF] inline-flex items-center justify-center mb-1">
@@ -690,9 +1062,30 @@ function SmartKemetApp() {
                   <span>{t.publishFirstPost}</span>
                 </button>
               </section>
+            ) : filteredPosts.length === 0 ? (
+              <section className="rounded-[26px] kemet-card-solid px-6 py-12 text-center space-y-2.5">
+                <Search className="w-6 h-6 mx-auto text-[#F5F2EF]/50" />
+                <p className="font-display font-semibold text-base text-white">
+                  No matching posts
+                </p>
+                <p className="text-xs text-[#F5F2EF]/65">
+                  Try clearing your search or choosing another category.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedSearchQuery('');
+                    setSelectedCategory('');
+                    setSelectedHashtag('');
+                  }}
+                  className="mt-1 px-4 py-2 rounded-full bg-[#F5F2EF] text-[#0D0052] text-xs font-bold cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              </section>
             ) : (
               <div className="space-y-4">
-                {posts.map((post) => {
+                {filteredPosts.map((post) => {
                   const author = usersById[post.authorId];
                   if (!author) return null;
                   return (
@@ -711,6 +1104,8 @@ function SmartKemetApp() {
                       onUpdateText={handleUpdatePostText}
                       onDelete={handleDeletePost}
                       onShare={handleSharePost}
+                      onOpenMember={(uid) => void handleOpenMember(uid)}
+                      onHashtagClick={handleHashtagClick}
                     />
                   );
                 })}
@@ -738,20 +1133,41 @@ function SmartKemetApp() {
           />
         )}
 
+        {route === 'member' && selectedMember && (
+          <MemberProfileView
+            language={language}
+            member={selectedMember}
+            currentUser={currentUser}
+            usersById={usersById}
+            posts={posts}
+            onBack={() => setRoute('feed')}
+            onToggleFollow={handleToggleFollow}
+            onToggleLike={handleToggleLike}
+            onToggleSave={handleToggleSave}
+            onAddComment={handleAddComment}
+            onUpdatePostText={handleUpdatePostText}
+            onDeletePost={handleDeletePost}
+            onSharePost={handleSharePost}
+            onOpenMember={(uid) => void handleOpenMember(uid)}
+            onHashtagClick={handleHashtagClick}
+          />
+        )}
+
         {route === 'chat' && (
           <ChatHubView
             language={language}
-            groups={groups}
+            officialGroup={officialGroup}
+            groupLoaded={officialGroupLoaded}
+            myMembership={myMembership}
+            myJoinRequest={myJoinRequest}
+            pendingRequestsCount={groupJoinRequests.length}
             layoutGuideEnabled={layoutGuideEnabled}
-            onJoinGroupByLink={handleJoinGroupByLink}
-            onCreateGroup={handleCreateGroup}
-            onOpenGroup={(groupId) => {
-              setActiveGroupId(groupId);
-              setRoute('group');
-            }}
+            onInitializeGroup={handleInitializeGroup}
+            onRequestToJoin={handleRequestToJoin}
+            onCancelJoinRequest={handleCancelJoinRequest}
+            onOpenGroup={() => setRoute('group')}
             onCreateCall={() => handleCreateCall()}
             onJoinCallByLink={handleJoinCallByLink}
-            onNotify={showToast}
           />
         )}
 
@@ -765,7 +1181,14 @@ function SmartKemetApp() {
             user={currentUser}
             posts={posts}
             stories={stories}
-            groups={groups}
+            groups={groupsList}
+            events={events}
+            quizQuestions={quizQuestions}
+            onCreateEvent={handleCreateEvent}
+            onDeleteEvent={handleDeleteEvent}
+            onCreateQuiz={handleCreateQuiz}
+            onDeleteQuiz={handleDeleteQuiz}
+            onOpenMember={(uid) => void handleOpenMember(uid)}
           />
         )}
 
@@ -782,6 +1205,8 @@ function SmartKemetApp() {
             onUpdatePostText={handleUpdatePostText}
             onDeletePost={handleDeletePost}
             onSharePost={handleSharePost}
+            onOpenMember={(uid) => void handleOpenMember(uid)}
+            onHashtagClick={handleHashtagClick}
           />
         )}
       </main>

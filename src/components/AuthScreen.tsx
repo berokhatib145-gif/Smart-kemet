@@ -12,8 +12,13 @@ interface AuthScreenProps {
   backendStatus: BackendStatus;
   onSwitchMode: (mode: 'signin' | 'signup') => void;
   onGoogleSignIn: () => Promise<void>;
-  onSignIn: (email: string, password: string) => Promise<void>;
-  onSignUp: (name: string, email: string, password: string, avatar: AvatarConfig) => Promise<void>;
+  onPasswordAuth: (input: {
+    mode: 'signin' | 'signup';
+    name?: string;
+    email: string;
+    password: string;
+    avatar?: AvatarConfig;
+  }) => Promise<void>;
 }
 
 const GoogleIcon: React.FC = () => (
@@ -42,8 +47,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   language,
   onSwitchMode,
   onGoogleSignIn,
-  onSignIn,
-  onSignUp,
+  onPasswordAuth,
 }) => {
   const t = TRANSLATIONS[language];
   const [name, setName] = useState('');
@@ -57,13 +61,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  const resolveErrorText = (err: unknown): string => {
+  const resolveErrorFromUnknown = (err: unknown): string => {
     const raw = err instanceof Error ? err.message : 'ERR_GENERIC';
     if (raw === 'ERR_UNAUTHORIZED_DOMAIN') {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       return host
         ? `This domain (${host}) is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
         : t.errors.ERR_UNAUTHORIZED_DOMAIN;
+    }
+    if (raw === 'ERR_EMAIL_AUTH_DISABLED') {
+      return 'Enable Email/Password in Firebase Console → Authentication → Sign-in method, or use Google above.';
     }
     if (raw.startsWith('ERR_FIREBASE:')) {
       return `Sign-in failed (${raw.slice('ERR_FIREBASE:'.length)}). Please try again.`;
@@ -78,7 +85,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       await onGoogleSignIn();
     } catch (err) {
-      setGoogleErrorMsg(resolveErrorText(err));
+      setGoogleErrorMsg(resolveErrorFromUnknown(err));
     } finally {
       setGoogleLoading(false);
     }
@@ -90,13 +97,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setGoogleErrorMsg(null);
     setSubmitting(true);
     try {
-      if (mode === 'signin') {
-        await onSignIn(email, password);
-      } else {
-        await onSignUp(name, email, password, avatar);
-      }
+      await onPasswordAuth({
+        mode,
+        name,
+        email,
+        password,
+        avatar: mode === 'signup' ? avatar : undefined,
+      });
     } catch (err) {
-      setErrorMsg(resolveErrorText(err));
+      setErrorMsg(resolveErrorFromUnknown(err));
     } finally {
       setSubmitting(false);
     }
@@ -114,11 +123,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         <div className="w-full rounded-[38px] kemet-card px-6 py-8 sm:px-7 sm:py-8">
-          <h1 className="font-display font-bold text-[32px] leading-tight text-center text-white mb-6">
+          <h1 className="font-display font-bold text-[30px] leading-tight text-center text-white mb-6">
             {mode === 'signin' ? t.signIn : t.signUp}
           </h1>
 
-          {/* Primary Firebase Google Sign-In */}
+          {/* Google Sign-In */}
           <button
             type="button"
             onClick={handleGoogle}
@@ -146,8 +155,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <span className="h-px flex-1 bg-[#F5F2EF]/15" />
           </div>
 
-          {mode === 'signup' && (
-            <div className="flex items-end gap-3.5 mb-5">
+          {mode === 'signup' ? (
+            <div className="flex items-end gap-3.5 mb-4">
               <div className="relative shrink-0">
                 <Avatar
                   name={name || 'S'}
@@ -185,6 +194,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 />
               </div>
             </div>
+          ) : (
+            <div className="mb-4">
+              <label
+                htmlFor="auth-name"
+                className="block font-display font-bold text-base text-white mb-2 px-1"
+              >
+                {t.name}
+              </label>
+              <input
+                id="auth-name"
+                type="text"
+                autoComplete="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t.namePlaceholder}
+                className="kemet-input w-full h-[52px] rounded-[22px] px-4 text-sm"
+              />
+            </div>
           )}
 
           <div className="mb-4">
@@ -211,31 +238,44 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               htmlFor="auth-password"
               className="block font-display font-bold text-base text-white mb-2 px-1"
             >
-              {t.password}
+              {mode === 'signup' ? 'Create password' : t.password}
             </label>
             <div className="relative">
               <input
                 id="auth-password"
                 type={showPassword ? 'text' : 'password'}
-                autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                dir="ltr"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={t.passwordPlaceholder}
-                className="kemet-input w-full h-[52px] rounded-[22px] ps-4 pe-12 text-sm"
+                placeholder={
+                  mode === 'signup'
+                    ? 'Create a password (min. 6 chars)'
+                    : 'Your Smart kemet password'
+                }
+                className="kemet-input w-full h-[52px] rounded-[22px] ps-4 pe-12 text-sm text-start"
               />
               <button
                 type="button"
-                onClick={() => setShowPassword((v) => !v)}
+                onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute top-1/2 -translate-y-1/2 end-2 w-9 h-9 inline-flex items-center justify-center rounded-full text-[#F5F2EF]/60 hover:text-white transition-colors cursor-pointer"
+                className="absolute top-1/2 -translate-y-1/2 end-3 w-8 h-8 rounded-full flex items-center justify-center text-[#0D0052]/65 hover:text-[#0D0052] transition-colors cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            {mode === 'signup' && (
+              <p className="mt-2 px-1 text-[11px] leading-snug text-[#F5F2EF]/65">
+                Choose a new password just for Smart kemet — not your email password.
+              </p>
+            )}
           </div>
 
           {errorMsg && (
-            <p role="alert" className="mt-4 text-xs text-[#FFBABA] text-center leading-relaxed">
+            <p
+              role="alert"
+              className="mt-4 rounded-2xl bg-[#BA0606]/25 border border-[#FFBABA]/35 px-3.5 py-2.5 text-xs text-[#FFD6D6] text-center leading-relaxed"
+            >
               {errorMsg}
             </p>
           )}
@@ -256,14 +296,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </button>
         </p>
 
-        <div className="w-full mt-5 flex items-center justify-between gap-4">
-          <span className="text-[11px] text-[#F5F2EF]/55">Cloud sync active</span>
+        <div className="w-full mt-5 flex items-center justify-end gap-4">
           <button
             type="submit"
             disabled={submitting || googleLoading}
-            className="min-h-[48px] px-8 rounded-full bg-[#0E0059] hover:bg-[#19008C] text-white font-display font-bold text-base shadow-[0_10px_24px_-8px_rgba(2,0,18,0.75)] transition-all active:scale-[0.97] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            className="min-h-[48px] px-8 rounded-full bg-[#0E0059] hover:bg-[#19008C] text-white font-display font-bold text-sm shadow-[0_10px_24px_-8px_rgba(2,0,18,0.75)] transition-all active:scale-[0.97] disabled:opacity-60 cursor-pointer whitespace-nowrap"
           >
-            {submitting ? '...' : t.submit}
+            {submitting ? '...' : mode === 'signin' ? t.signIn : t.signUp}
           </button>
         </div>
       </form>

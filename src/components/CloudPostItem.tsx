@@ -17,6 +17,8 @@ interface CloudPostItemProps {
   onUpdateText: (postId: string, text: string) => Promise<void>;
   onDelete: (postId: string) => Promise<void>;
   onShare: (post: Post) => void;
+  onOpenMember?: (userId: string) => void;
+  onHashtagClick?: (tag: string) => void;
 }
 
 /**
@@ -37,6 +39,8 @@ export const CloudPostItem: React.FC<CloudPostItemProps> = ({
   onUpdateText,
   onDelete,
   onShare,
+  onOpenMember,
+  onHashtagClick,
 }) => {
   const [likedBy, setLikedBy] = useState<string[]>([]);
   const [comments, setComments] = useState<PostComment[]>([]);
@@ -81,6 +85,8 @@ export const CloudPostItem: React.FC<CloudPostItemProps> = ({
       onUpdateText={onUpdateText}
       onDelete={onDelete}
       onShare={onShare}
+      onOpenMember={onOpenMember}
+      onHashtagClick={onHashtagClick}
     />
   );
 };

@@ -104,13 +104,15 @@ export async function uploadCloudMedia(
     const uploadPromise = uploadBytes(storageRef, file, {
       contentType: file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
     });
+    const timeoutMs = kind === 'video' ? 120000 : 15000;
     const timeoutPromise = new Promise<never>((_, reject) =>
-      window.setTimeout(() => reject(new Error('storage-timeout')), 10000),
+      window.setTimeout(() => reject(new Error('storage-timeout')), timeoutMs),
     );
     await Promise.race([uploadPromise, timeoutPromise]);
     const downloadUrl = await getDownloadURL(storageRef);
     return { mediaId: null, mediaUrl: downloadUrl };
-  } catch {
+  } catch (err) {
+    console.error('Firebase Storage upload error:', err);
     if (kind === 'video') {
       throw new Error('ERR_VIDEO_STORAGE_UNAVAILABLE');
     }
